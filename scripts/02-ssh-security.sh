@@ -43,13 +43,22 @@ HOSTNAME=$(hostname)
 IP=$(hostname -I | awk '{print $1}')
 DATA=$(date +"%d/%m/%Y  %H:%M:%S")
 
+TITULO="$HOSTNAME"
+LARGURA=48
+if (( ${#TITULO} > LARGURA )); then
+    TITULO="${TITULO:0:LARGURA}"
+fi
+ESPACOS=$(( LARGURA - ${#TITULO} ))
+ESQ=$(( ESPACOS / 2 ))
+DIR=$(( ESPACOS - ESQ ))
+BORDA=$(printf '═%.0s' {1..48})
+
 cat << BANNER
 
-╔══════════════════════════════════════════════╗
-║        SETUP :: CONSULTORIA TÉCNICA        ║
-╚══════════════════════════════════════════════╝
+╔${BORDA}╗
+║$(printf '%*s%s%*s' "$ESQ" '' "$TITULO" "$DIR" '')║
+╚${BORDA}╝
 
-Hostname..: $HOSTNAME
 IP Local..: $IP
 Data/Hora.: $DATA
 
