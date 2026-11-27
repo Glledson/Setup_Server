@@ -19,9 +19,13 @@ RESET='\e[0m'
 # ─────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="${SCRIPT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-LOG_FILE="${LOG_FILE:-/var/log/upisp-setup.log}"
-APT_LOG="${APT_LOG:-/tmp/upisp-apt.log}"
+LOG_FILE="${LOG_FILE:-/var/log/setup.log}"
+APT_LOG="${APT_LOG:-/tmp/setup-apt.log}"
 BACKUP_DIR="${BACKUP_DIR:-/root/setup_backup_$(date +%Y%m%d_%H%M%S)}"
+
+# MariaDB: vazio = autenticacao via socket local (padrao Debian).
+# Defina DB_ROOT_PASS apenas se o usuario root do banco tiver senha.
+DB_ROOT_PASS="${DB_ROOT_PASS:-}"
 
 # ─────────────────────────────────────────────────────────────
 # Logging e output
@@ -33,9 +37,9 @@ log() {
 
 exibir_resultado() {
     if [ "$1" -eq 0 ]; then
-        printf "${GREEN}OK${RESET}\n"
+        printf '%sOK%s\n' "$GREEN" "$RESET"
     else
-        printf "${RED}FAIL${RESET}\n"
+        printf '%sFAIL%s\n' "$RED" "$RESET"
     fi
 }
 
@@ -43,7 +47,8 @@ info()  { printf "${CYAN}[INFO]${RESET}  %s\n" "$*"; log "[INFO] $*"; }
 ok()    { printf "${GREEN}[OK]${RESET}    %s\n" "$*"; log "[OK] $*"; }
 warn()  { printf "${YELLOW}[WARN]${RESET}  %s\n" "$*"; log "[WARN] $*"; }
 error() { printf "${RED}[ERROR]${RESET} %s\n" "$*" >&2; log "[ERROR] $*"; }
-head()  { printf "\n${BOLD}${CYAN}══ %s ══${RESET}\n" "$*"; }
+# Nao usar "head" como nome de funcao: isso sombrearia o comando head(1).
+section() { printf '\n%s%s══ %s ══%s\n' "$BOLD" "$CYAN" "$*" "$RESET"; }
 
 step() {
     local desc="$1"; shift
@@ -52,9 +57,9 @@ step() {
     output=$("$@" 2>&1) || rc=$?
     echo "$output" >> "$LOG_FILE" 2>/dev/null || true
     if [ $rc -eq 0 ]; then
-        printf "${GREEN}OK${RESET}\n"
+        printf '%sOK%s\n' "$GREEN" "$RESET"
     else
-        printf "${RED}FALHOU${RESET}\n"
+        printf '%sFALHOU%s\n' "$RED" "$RESET"
         error "Comando falhou (rc=$rc): $*"
     fi
     return $rc
@@ -74,6 +79,42 @@ check_root() {
     if [ "$EUID" -ne 0 ]; then
         die "Execute este script como root."
     fi
+}
+
+# -----------------------------------------------------------------------------
+# MariaDB compartilhado entre servicos (evita conflito de senha root)
+# -----------------------------------------------------------------------------
+
+mariadb_root() {
+    if [ -n "$DB_ROOT_PASS" ]; then
+        MYSQL_PWD="$DB_ROOT_PASS" mariadb --user=root "$@"
+    else
+        mariadb --user=root "$@"
+    fi
+}
+
+exigir_mariadb_root() {
+    if ! mariadb_root -e 'SELECT 1' > /dev/null 2>&1; then
+        die "Nao foi possivel conectar no MariaDB como root. Em Debian, root usa auth por socket; se uma senha foi definida, exporte DB_ROOT_PASS."
+    fi
+}
+
+validar_credencial() {
+    local nome="$1"
+    local valor="$2"
+
+    if [ -z "$valor" ]; then
+        die "Defina a variavel $nome antes de executar este servico."
+    fi
+
+    case "$valor" in
+        ZABBIX-SETUP|FTP-SETUP|admin|password|123456)
+            if [ "${ALLOW_DEFAULT_PASSWORDS:-0}" != "1" ]; then
+                die "Senha padrao detectada em $nome. Use um valor forte (ALLOW_DEFAULT_PASSWORDS=1 apenas em laboratorio)."
+            fi
+            warn "Usando senha padrao em $nome (ALLOW_DEFAULT_PASSWORDS=1)."
+            ;;
+    esac
 }
 
 checar_dependencias() {

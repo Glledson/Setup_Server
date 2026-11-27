@@ -8,8 +8,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 
-DB_PASS="${DB_PASS:-ZABBIX-UPISP}"
+DB_PASS="${DB_PASS:-}"
 GRAFANA_VERSION="${GRAFANA_VERSION:-12.0.0}"
+
+validar_credencial "DB_PASS" "$DB_PASS"
 
 # ─────────────────────────────────────────────────────────────
 # 1. Validação e dependências
@@ -122,18 +124,15 @@ echo -e "${GREEN}Apache OK${RESET}"
 
 echo -e "${BLUE}>>> Configurando MariaDB para Zabbix...${RESET}"
 
-echo -ne "Configurando credenciais... "
-MYSQL_ROOT=(mariadb -u root)
-if ! mariadb -u root -e 'SELECT 1' > /dev/null 2>&1; then
-    MYSQL_ROOT=(mariadb -u root -p"${DB_PASS}")
-fi
-"${MYSQL_ROOT[@]}" <<EOF
-USE mysql;
-ALTER USER 'root'@'localhost' IDENTIFIED BY '${DB_PASS}';
-DROP DATABASE IF EXISTS zabbix;
-CREATE DATABASE zabbix CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
-DROP USER IF EXISTS 'zabbix'@'localhost';
-CREATE USER 'zabbix'@'localhost' IDENTIFIED BY '${DB_PASS}';
+echo -ne "Verificando acesso root ao MariaDB... "
+exigir_mariadb_root
+echo -e "${GREEN}OK${RESET}"
+
+echo -ne "Provisionando banco/usuario zabbix... "
+mariadb_root <<EOF
+CREATE DATABASE IF NOT EXISTS zabbix CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+CREATE USER IF NOT EXISTS 'zabbix'@'localhost' IDENTIFIED BY '${DB_PASS}';
+ALTER USER 'zabbix'@'localhost' IDENTIFIED BY '${DB_PASS}';
 GRANT ALL PRIVILEGES ON zabbix.* TO 'zabbix'@'localhost';
 FLUSH PRIVILEGES;
 SET GLOBAL log_bin_trust_function_creators = 1;
@@ -141,18 +140,28 @@ EOF
 echo -e "${GREEN}OK${RESET}"
 
 echo -ne "Importando esquema Zabbix... "
-zcat /usr/share/zabbix/sql-scripts/mysql/server.sql.gz \
-    | mysql --default-character-set=utf8mb4 -uzabbix -p"${DB_PASS}" zabbix
+tabelas_settings=$(mariadb_root -N -B \
+    -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='zabbix' AND table_name='settings'")
+if [ "$tabelas_settings" -eq 0 ]; then
+    zcat /usr/share/zabbix/sql-scripts/mysql/server.sql.gz \
+        | MYSQL_PWD="$DB_PASS" mariadb --default-character-set=utf8mb4 -uzabbix zabbix
+else
+    echo -e "${YELLOW}esquema ja presente — importacao pulada (historico preservado)${RESET}"
+fi
 echo -e "${GREEN}OK${RESET}"
 
 echo -ne "Definindo idioma padrão (pt_BR)... "
-mysql -uzabbix -p"${DB_PASS}" zabbix \
+MYSQL_PWD="$DB_PASS" mariadb -uzabbix zabbix \
     -e "UPDATE settings SET value_str='pt_BR' WHERE name='default_lang';"
 echo -e "${GREEN}OK${RESET}"
 
-mariadb -u root -p"${DB_PASS}" <<EOF
+mariadb_root <<EOF
 SET GLOBAL log_bin_trust_function_creators = 0;
 EOF
+
+DB_PASS_SED=${DB_PASS//\\/\\\\}
+DB_PASS_SED=${DB_PASS_SED//&/\\&}
+DB_PASS_SED=${DB_PASS_SED//#/\\#}
 
 cat > /etc/zabbix/web/zabbix.conf.php <<'ZABBIX_CONF_PHP'
 <?php
@@ -169,7 +178,7 @@ $DB['SCHEMA']              = '';
 $DB['CHARSET']             = 'utf8mb4';
 $DB['DOUBLE_IEEE754_TOP_BIT'] = '0';
 ZABBIX_CONF_PHP
-sed -i "s#__DBPASS__#${DB_PASS}#" /etc/zabbix/web/zabbix.conf.php
+sed -i "s#__DBPASS__#${DB_PASS_SED}#" /etc/zabbix/web/zabbix.conf.php
 echo -e "${GREEN}zabbix.conf.php gerado${RESET}"
 
 # ─────────────────────────────────────────────────────────────
@@ -187,7 +196,7 @@ echo -e "${GREEN}OK${RESET}"
 # ─────────────────────────────────────────────────────────────
 
 echo -e "${BLUE}>>> Configurando Zabbix Server...${RESET}"
-sed -i "s/# DBPassword=/DBPassword=${DB_PASS}/" /etc/zabbix/zabbix_server.conf
+sed -i "s/# DBPassword=/DBPassword=${DB_PASS_SED}/" /etc/zabbix/zabbix_server.conf
 echo -e "${GREEN}OK${RESET}"
 
 systemctl restart zabbix-server zabbix-agent2 apache2 grafana-server
@@ -211,7 +220,7 @@ done < <(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}')
 
 {
     echo "================================================================"
-    echo " UP-ISP — Informações pós-instalação (monitoramento)"
+    echo " SETUP — Informações pós-instalação (monitoramento)"
     echo " Gerado em: $(date '+%Y-%m-%d %H:%M:%S') em $(hostname -f 2>/dev/null || hostname)"
     echo "================================================================"
     echo

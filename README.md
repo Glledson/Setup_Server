@@ -74,6 +74,9 @@ Doing this by hand across dozens of servers doesn't scale — **Setup Server tur
 ```text
 Setup_Server/
 │
+├── .github/workflows/
+│   └── lint.yml
+│
 ├── config/
 │   ├── issue.net
 │   ├── sources.list.trixie
@@ -92,6 +95,7 @@ Setup_Server/
 │       ├── ftp.sh
 │       └── monitoring.sh
 │
+├── .shellcheckrc
 ├── LICENSE
 ├── README.md
 ├── README.pt-BR.md
@@ -194,7 +198,7 @@ Modular by design — drop a new standalone script into `scripts/services/` and 
 ## 🖥️ Interactive Interface
 
 ```text
-UP-ISP :: Setup do servidor
+SETUP :: Setup do servidor
 
 [ ] SOURCES
 [ ] UPDATE
@@ -247,16 +251,35 @@ Behavior can be adjusted through environment variables, without editing the scri
 |---|---|---|---|
 | `SSH_PUB_KEY` | *(interactive prompt)* | SSH key | Public key added to `/root/.ssh/authorized_keys` |
 | `SSH_PORT` | `29019` | SSH config | Custom SSH port |
-| `DB_PASS` | `ZABBIX-UPISP` | Monitoring / FTP | Zabbix password / FTP DB user password |
+| `DB_PASS` | *(required)* | Monitoring / FTP | Password of the service DB user (`zabbix` / `pureftpd`) |
+| `DB_ROOT_PASS` | *(empty = socket auth)* | Monitoring / FTP | MariaDB root password, only when root does not use socket authentication |
+| `FTP_PASS` | *(generated)* | FTP | Password for seeded FTP accounts; generated and saved to `CRED_FILE` on first install when omitted |
 | `GRAFANA_VERSION` | `12.0.0` | Monitoring | Grafana `.deb` version |
-| `DB_ROOT_PASS` | `FTP-UPISP` | FTP | MariaDB root password (use the same as Monitoring when coexisting) |
-| `FTP_PASS` | `FTP-UPISP` | FTP | Default password for seeded FTP accounts |
 | `FTP_BASE_DIR` | `/var/pure-ftpd` | FTP | Base directory for FTP accounts |
+| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | File with the generated FTP password (chmod 600) |
+| `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoring / FTP | Set to `1` **only in labs** to allow legacy default passwords |
+| `DISABLE_APPARMOR` | `0` | DNS | Set to `1` to disable AppArmor through GRUB (off by default) |
 
-> ⚠️ **Always** set a strong `DB_PASS` on production deployments (default is meant for provisioning only).
-> The `dns-recursivo.sh` service also accepts CLI flags: `--no-reboot`, `--skip-bgp`, `--asn XXXXX` and the `CLIENT_NET=CIDR` variable (client network; default: auto-detected from the primary interface).
+> ⚠️ `DB_PASS` is mandatory for MariaDB-backed services. Legacy defaults (`ZABBIX-SETUP`, `FTP-SETUP`) are rejected unless `ALLOW_DEFAULT_PASSWORDS=1`.
+>
+> `DB_ROOT_PASS` is shared by Monitoring and FTP. On Debian, `root` normally authenticates through the local Unix socket, so leave it empty; set it only if a password was configured for the DB root user. The scripts no longer change the root password.
+>
+> FTP passwords are stored in MariaDB as SHA-512 crypt hashes (`MYSQLCrypt crypt`), never in cleartext. Re-running `monitoring.sh` preserves the Zabbix database and history; re-running `ftp.sh` never overwrites seeded account passwords.
+>
+> The `dns-recursivo.sh` service accepts `--reboot`, `--skip-bgp`, `--asn XXXXX` and `CLIENT_NET=CIDR` (client network; default: auto-detected from the primary interface). Automatic reboot is **opt-in** and is cancelled if any step fails.
 
 ---
+
+### Database-backed services
+
+```bash
+# MariaDB root uses socket auth; only DB_PASS is mandatory
+DB_PASS='senha-forte' bash scripts/services/monitoring.sh
+DB_PASS='outra-senha-forte' bash scripts/services/ftp.sh
+
+# FTP_PASS is generated automatically; retrieve it from:
+cat /root/ftp_credenciais.txt
+```
 
 <details>
 <summary><b>🧾 Quick command cheatsheet</b></summary>
@@ -265,7 +288,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 |---|---|
 | Run full interactive setup | `./setup_server.sh` |
 | Install only one service | `bash scripts/services/monitoring.sh` |
-| Check the last provisioning run | `tail -f /var/log/upisp-setup.log` |
+| Check the last provisioning run | `tail -f /var/log/setup.log` |
 | Validate SSH config manually | `sshd -t` |
 | Check the custom SSH port is listening | `ss -tlnp \| grep ${SSH_PORT:-29019}` |
 
@@ -275,8 +298,10 @@ Behavior can be adjusted through environment variables, without editing the scri
 
 | Log | Path |
 |---|---|
-| Main provisioning log | `/var/log/upisp-setup.log` |
-| Temporary APT log | `/tmp/upisp-apt.log` |
+| Main provisioning log | `/var/log/setup.log` |
+| Temporary APT log | `/tmp/setup-apt.log` |
+| DNS provisioning log | `/var/log/setup_trixie_<timestamp>.log` |
+| Generated FTP credentials | `/root/ftp_credenciais.txt` (chmod 600) |
 
 ---
 
@@ -285,7 +310,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 - Debian 13 (Trixie)
 - Root privileges
 - Internet connectivity
-- `apt` · `bash` · `systemd` · `dialog`
+- `apt` · `bash` · `systemd` · `dialog` (plus `openssl`, installed automatically by the FTP module)
 
 Some service modules have extra dependencies — check the script under `scripts/services/`.
 
@@ -356,6 +381,12 @@ Contributions welcome! New service modules should follow the existing modular pa
 4. Provide meaningful, structured logging
 5. Avoid hard-coded environment-specific values
 6. Document requirements and exposed ports
+
+Lint runs in CI via GitHub Actions (`shellcheck` + `bash -n`). To check locally:
+
+```bash
+shellcheck install.sh setup_server.sh lib/*.sh scripts/*.sh scripts/services/*.sh
+```
 
 ---
 

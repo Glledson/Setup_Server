@@ -102,7 +102,7 @@ configurar_vim() {
 configurar_bashrc_root() {
     log "Configurando .bashrc do root"
     local root_bashrc="/root/.bashrc"
-    local marcador="# UPISP_CUSTOM_ALIASES_START"
+    local marcador="# SETUP_CUSTOM_ALIASES_START"
 
     if ! grep -q "$marcador" "$root_bashrc"; then
         cat >> "$root_bashrc" <<EOF
@@ -122,7 +122,7 @@ export LS_OPTIONS='--color=auto'
 eval "\$(dircolors)"
 source /usr/share/doc/fzf/examples/key-bindings.bash
 PS1='\\[\\033[1;32m\\]⏻ \\u\\[\\033[0;32m\\]@\\[\\033[1;34m\\]\\h\\[\\033[0;34m\\][\\[\\033[1;37m\\]\\w\\[\\033[0;34m\\]]\\[\\033[1;32m\\]\\$\\[\\033[0m\\]'
-# UPISP_CUSTOM_ALIASES_END
+# SETUP_CUSTOM_ALIASES_END
 EOF
     fi
 }

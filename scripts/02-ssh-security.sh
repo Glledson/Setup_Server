@@ -23,7 +23,7 @@ configurar_ssh() {
         exibir_resultado $?
         log "SSH reconfigurado (porta $SSH_PORT)"
     else
-        printf "${RED}Erro na configuração SSH. Não reiniciando serviço.\n${RESET}"
+        printf '%s\n' "${RED}Erro na configuração SSH. Não reiniciando serviço.${RESET}"
         log "ERRO: sshd -t falhou"
         exit 1
     fi
@@ -36,7 +36,7 @@ configurar_banner_pre_login() {
 
 configurar_banner_pos_login() {
     log "Configurando banner pós-login"
-    cat > /etc/profile.d/upisp-banner.sh << 'EOF'
+    cat > /etc/profile.d/setup-banner.sh << 'EOF'
 #!/bin/bash
 
 HOSTNAME=$(hostname)
@@ -46,7 +46,7 @@ DATA=$(date +"%d/%m/%Y  %H:%M:%S")
 cat << BANNER
 
 ╔══════════════════════════════════════════════╗
-║        UP-ISP :: CONSULTORIA TÉCNICA       ║
+║        SETUP :: CONSULTORIA TÉCNICA        ║
 ╚══════════════════════════════════════════════╝
 
 Hostname..: $HOSTNAME
@@ -60,7 +60,7 @@ e/ou administrativas.
 
 BANNER
 EOF
-    chmod +x /etc/profile.d/upisp-banner.sh
+    chmod +x /etc/profile.d/setup-banner.sh
 }
 
 adicionar_chave_ssh_root() {

@@ -1,0 +1,3 @@
+# Os módulos sao carregados em runtime via "$SCRIPT_DIR/lib/...";
+# o ShellCheck nao consegue seguir esses caminhos estaticamente.
+disable=SC1090,SC1091

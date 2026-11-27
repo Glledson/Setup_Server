@@ -4,7 +4,7 @@
 # Compatível com: Debian 13 "Trixie" (kernel 6.12 LTS, systemd 257, FRR 10.3)
 # Versão: 3.2
 # =============================================================================
-# USO: bash setup_trixie.sh [--no-reboot] [--skip-bgp] [--asn XXXXX]
+# USO: bash setup_trixie.sh [--reboot] [--skip-bgp] [--asn XXXXX]
 # =============================================================================
 
 set -uo pipefail
@@ -13,9 +13,12 @@ set -uo pipefail
 # CONSTANTES E CONFIGURAÇÕES GLOBAIS
 # =============================================================================
 
-readonly RUN_TS=$(date +%Y%m%d_%H%M%S)
-readonly VERSION="3.2-$(date +%Y%m%d)"
-readonly SCRIPT_NAME=$(basename "$0")
+RUN_TS=$(date +%Y%m%d_%H%M%S)
+readonly RUN_TS
+VERSION="3.2-$(date +%Y%m%d)"
+readonly VERSION
+SCRIPT_NAME=$(basename "$0")
+readonly SCRIPT_NAME
 readonly LOG_FILE="/var/log/setup_trixie_${RUN_TS}.log"
 readonly BACKUP_DIR="/root/setup_backup_${RUN_TS}"
 
@@ -26,8 +29,9 @@ readonly DNS_LO_IPV6_1="fc00::10:10:10:10"
 readonly DNS_LO_IPV6_2="fc00::10:10:11:11"
 
 # Flags de controle
-OPT_REBOOT=true
+OPT_REBOOT=false
 OPT_ASN=""
+STEP_FAILURES=0
 
 # =============================================================================
 # CORES E FUNÇÕES DE OUTPUT
@@ -47,19 +51,19 @@ _log() {
         WARN)  printf "${YELLOW}[WARN]${RESET}  %s\n" "$msg" ;;
         ERROR) printf "${RED}[ERROR]${RESET} %s\n" "$msg" >&2 ;;
         STEP)  printf "  ${BLUE}→${RESET} %-55s" "$msg" ;;
-        PASS)  printf "${GREEN}OK${RESET}\n" ;;
-        FAIL)  printf "${RED}FALHOU${RESET}\n" ;;
-        SKIP)  printf "${YELLOW}JÁ FEITO${RESET}\n" ;;
-        HEAD)  printf "\n${BOLD}${CYAN}══ %s ══${RESET}\n" "$msg" ;;
+        PASS)  printf '%sOK%s\n' "$GREEN" "$RESET" ;;
+        FAIL)  printf '%sFALHOU%s\n' "$RED" "$RESET" ;;
+        SKIP)  printf '%sJÁ FEITO%s\n' "$YELLOW" "$RESET" ;;
+        HEAD)  printf '\n%s%s══ %s ══%s\n' "$BOLD" "$CYAN" "$msg" "$RESET" ;;
     esac
     echo "[$ts] [$level] $msg" >> "$LOG_FILE" 2>/dev/null || true
 }
 
-info()  { _log INFO  "$*"; }
-ok()    { _log OK    "$*"; }
-warn()  { _log WARN  "$*"; }
-error() { _log ERROR "$*"; }
-head()  { _log HEAD  "$*"; }
+info()    { _log INFO  "$*"; }
+ok()      { _log OK    "$*"; }
+warn()    { _log WARN  "$*"; }
+error()   { _log ERROR "$*"; }
+section() { _log HEAD  "$*"; }
 
 step() {
     local desc="$1"; shift
@@ -72,6 +76,7 @@ step() {
         _log PASS
     else
         _log FAIL
+        STEP_FAILURES=$((STEP_FAILURES + 1))
         error "Comando falhou (rc=$rc): $*"
         error "Saída: $output"
     fi
@@ -102,12 +107,12 @@ die() {
 parse_args() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --no-reboot)  OPT_REBOOT=false ;;
+            --reboot)     OPT_REBOOT=true ;;
             --skip-bgp)   OPT_ASN="00000" ;;
             --asn)        shift; OPT_ASN="${1:-}" ;;
             --help|-h)
-                echo "Uso: $SCRIPT_NAME [--no-reboot] [--skip-bgp] [--asn XXXXX]"
-                echo "  --no-reboot   Não reinicia ao final"
+                echo "Uso: $SCRIPT_NAME [--reboot] [--skip-bgp] [--asn XXXXX]"
+                echo "  --reboot      Reinicia ao final (padrão: não reiniciar)"
                 echo "  --skip-bgp    Pula configuração BGP (equivalente a --asn 00000)"
                 echo "  --asn XXXXX   Define ASN sem prompt interativo (00000 = sem BGP)"
                 echo "  CLIENT_NET=CIDR  sobrescreve a rede de clientes (padrão: auto a partir da interface principal)"
@@ -154,7 +159,7 @@ backup_file() {
 # =============================================================================
 
 collect_network_info() {
-    head "DETECÇÃO DE REDE"
+    section "DETECÇÃO DE REDE"
 
     local route_output
     route_output=$(ip route show 2>/dev/null) || true
@@ -218,7 +223,7 @@ except Exception:
     [ "$rrset_cache" -gt 2048 ] && rrset_cache=2048
     UNBOUND_RRSET_CACHE="${rrset_cache}m"
 
-    CONNTRACK_MAX=$(( TOTAL_MEM_MB / 2 * 1024 ))
+    CONNTRACK_MAX=$(( TOTAL_MEM_MB * 1024 / 2 ))
     [ "$CONNTRACK_MAX" -lt 1048576 ] && CONNTRACK_MAX=1048576
     [ "$CONNTRACK_MAX" -gt 10485760 ] && CONNTRACK_MAX=10485760
     CONNTRACK_BUCKETS=$(( CONNTRACK_MAX / 8 ))
@@ -248,14 +253,16 @@ except Exception:
 }
 
 collect_asn() {
-    head "CONFIGURAÇÃO DO ASN"
+    section "CONFIGURAÇÃO DO ASN"
 
     if [[ -n "$OPT_ASN" ]]; then
         [[ "$OPT_ASN" =~ ^[0-9]+$ ]] || die "ASN inválido via --asn: '$OPT_ASN'"
         ASN="$OPT_ASN"
-        [[ "$ASN" == "00000" ]] \
-            && info "BGP desativado (ASN=00000)" \
-            || info "ASN definido via argumento: $ASN"
+        if [[ "$ASN" == "00000" ]]; then
+            info "BGP desativado (ASN=00000)"
+        else
+            info "ASN definido via argumento: $ASN"
+        fi
         return
     fi
 
@@ -283,7 +290,7 @@ collect_asn() {
 }
 
 install_bootstrap() {
-    head "DEPENDÊNCIAS INICIAIS"
+    section "DEPENDÊNCIAS INICIAIS"
     step "Instalando whiptail, curl, wget, lsb-release..." \
         apt-get install -y whiptail curl wget lsb-release python3 ca-certificates gnupg > /dev/null 2>&1
 }
@@ -293,7 +300,7 @@ install_bootstrap() {
 # =============================================================================
 
 configure_loopbacks() {
-    head "INTERFACES DE LOOPBACK"
+    section "INTERFACES DE LOOPBACK"
     backup_file "/etc/network/interfaces.d/loopback.conf"
 
     cat > /etc/network/interfaces.d/loopback.conf << EOF
@@ -335,7 +342,7 @@ EOF
 }
 
 configure_repos() {
-    head "REPOSITÓRIOS EXTRAS (FRR UPSTREAM)"
+    section "REPOSITÓRIOS EXTRAS (FRR UPSTREAM)"
     local codename
     codename=$(lsb_release -sc 2>/dev/null || echo "trixie")
 
@@ -350,7 +357,7 @@ https://deb.frrouting.org/frr ${codename} frr-stable' \
 }
 
 configure_kernel() {
-    head "PARÂMETROS DE KERNEL (SYSCTL)"
+    section "PARÂMETROS DE KERNEL (SYSCTL)"
 
     : "${CONNTRACK_BUCKETS:=524288}" "${CONNTRACK_MAX:=4194304}"
 
@@ -364,7 +371,7 @@ net.core.wmem_max=2147483647
 net.ipv4.tcp_rmem=4096 87380 2147483647
 net.ipv4.tcp_wmem=4096 65536 2147483647
 
-net.netfilter.nf_conntrack_buckets=${CONNTRACK_BUCKETS}
+# nf_conntrack_buckets e parametro de modulo (somente-leitura via sysctl em runtime).
 net.netfilter.nf_conntrack_max=${CONNTRACK_MAX}
 
 net.ipv4.ip_forward=1
@@ -377,21 +384,29 @@ net.ipv6.conf.all.accept_redirects=0
 net.ipv4.conf.all.send_redirects=0
 SYSCTL
 
+    mkdir -p /etc/modules-load.d /etc/modprobe.d
     local mod_conf="/etc/modules-load.d/conntrack.conf"
     if ! grep -q "^nf_conntrack$" "$mod_conf" 2>/dev/null; then
         echo "nf_conntrack" >> "$mod_conf"
     fi
+    printf 'options nf_conntrack buckets=%s\n' "$CONNTRACK_BUCKETS" \
+        > /etc/modprobe.d/setup-conntrack.conf
 
     step "Carregando nf_conntrack..." modprobe nf_conntrack
-    step "Aplicando sysctl (sysctl --system)..." bash -c "sysctl --system > /dev/null 2>&1"
+    step "Aplicando sysctl (sysctl --system)..." bash -c 'sysctl --system > /dev/null 2>&1'
 }
 
 configure_grub() {
-    head "GRUB — DESATIVAR APPARMOR"
+    if [[ "${DISABLE_APPARMOR:-0}" != "1" ]]; then
+        info "AppArmor mantido ativo (defina DISABLE_APPARMOR=1 apenas se necessario)."
+        return 0
+    fi
+
+    section "GRUB — DESATIVAR APPARMOR (DISABLE_APPARMOR=1)"
 
     mkdir -p /etc/default/grub.d
     cat > /etc/default/grub.d/99-apparmor-off.cfg << 'GRUB'
-# Desativa AppArmor — setup_trixie.sh
+# Desativa AppArmor — setup_trixie.sh (DISABLE_APPARMOR=1)
 GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT apparmor=0"
 GRUB
 
@@ -399,13 +414,13 @@ GRUB
 }
 
 update_system() {
-    head "ATUALIZAÇÃO DO SISTEMA"
+    section "ATUALIZAÇÃO DO SISTEMA"
     step "Atualizando listas do APT..." apt-get update > /dev/null 2>&1
     step "Aplicando pacotes atualizados..." apt-get dist-upgrade -y > /dev/null 2>&1
 }
 
 install_packages() {
-    head "INSTALAÇÃO DE PACOTES"
+    section "INSTALAÇÃO DE PACOTES"
 
     local pacotes=(
         unbound irqbalance bash-completion ntpsec curl gnupg rsync
@@ -418,7 +433,11 @@ install_packages() {
         if dpkg -s "$pacote" > /dev/null 2>&1; then
             _log SKIP
         else
-            apt-get install -y "$pacote" >> "$LOG_FILE" 2>&1 && _log PASS || _log WARN
+            if apt-get install -y "$pacote" >> "$LOG_FILE" 2>&1; then
+                _log PASS
+            else
+                _log WARN
+            fi
         fi
     done
 
@@ -426,7 +445,7 @@ install_packages() {
 }
 
 configure_ntp() {
-    head "CONFIGURAÇÃO DE HORA (NTPSEC)"
+    section "CONFIGURAÇÃO DE HORA (NTPSEC)"
     backup_file "/etc/ntpsec/ntp.conf"
 
     cat > /etc/ntpsec/ntp.conf << 'NTP'
@@ -454,7 +473,7 @@ NTP
 # =============================================================================
 
 configure_unbound() {
-    head "UNBOUND — CONFIGURAÇÃO"
+    section "UNBOUND — CONFIGURAÇÃO"
 
     : "${UNBOUND_MSG_CACHE:=512m}" "${UNBOUND_RRSET_CACHE:=384m}"
     local client_net_acl=""
@@ -501,7 +520,7 @@ LOGROTATE
     access-control: ::/0 refuse"
     fi
 
-    cat > /etc/unbound/unbound.conf.d/upisp.conf << EOF
+    cat > /etc/unbound/unbound.conf.d/setup.conf << EOF
 server:
     interface: 127.0.0.1
     interface: ${DNS_LO_IPV4_1}
@@ -592,7 +611,7 @@ EOF
 }
 
 configure_resolv() {
-    head "RESOLV.CONF — PERSISTÊNCIA"
+    section "RESOLV.CONF — PERSISTÊNCIA"
     backup_file "/etc/resolv.conf"
     rm -f /etc/resolv.conf
 
@@ -611,7 +630,7 @@ configure_resolv() {
 }
 
 configure_bgp() {
-    head "BGP — FRR 10.x"
+    section "BGP — FRR 10.x"
 
     if [[ "$ASN" == "00000" ]]; then
         info "ASN '00000' — configuração BGP ignorada."
@@ -695,7 +714,7 @@ FRRCONF
 # =============================================================================
 
 check_services() {
-    head "VERIFICAÇÃO FINAL DE SERVIÇOS"
+    section "VERIFICAÇÃO FINAL DE SERVIÇOS"
 
     local all_ok=true
     local services=(unbound ntpsec irqbalance)
@@ -736,15 +755,19 @@ check_services() {
 }
 
 do_reboot() {
-    head "FINALIZAÇÃO"
-    if $OPT_REBOOT; then
-        info "O sistema será reiniciado em 10 segundos para aplicar os parâmetros de kernel e rede."
-        info "Pressione Ctrl+C para cancelar o reboot."
-        sleep 10
-        reboot
-    else
-        info "Opção --no-reboot detectada. Reinicialização automática pulada."
+    section "FINALIZAÇÃO"
+    if ! $OPT_REBOOT; then
+        info "Reinicio automatico desativado (padrao). Use --reboot para habilitar."
+        return 0
     fi
+    if (( STEP_FAILURES > 0 )); then
+        warn "$STEP_FAILURES etapa(s) falharam — reboot cancelado. Corrija os erros antes de reiniciar."
+        return 1
+    fi
+    info "O sistema será reiniciado em 10 segundos para aplicar os parâmetros de kernel e rede."
+    info "Pressione Ctrl+C para cancelar o reboot."
+    sleep 10
+    reboot
 }
 
 # =============================================================================
@@ -756,12 +779,12 @@ main() {
     mkdir -p "$(dirname "$LOG_FILE")"
     touch "$LOG_FILE"
 
-    printf "\n${BOLD}${CYAN}"
+    printf '\n%s%s' "$BOLD" "$CYAN"
     printf "╔══════════════════════════════════════════════════════╗\n"
     printf "║  Setup ISP — Unbound + FRR  │  Debian 13 Trixie     ║\n"
     printf "║  Versão %-44s║\n" "${VERSION}"
     printf "╚══════════════════════════════════════════════════════╝\n"
-    printf "${RESET}\n"
+    printf '%s\n' "$RESET"
 
     info "Log: $LOG_FILE"
 

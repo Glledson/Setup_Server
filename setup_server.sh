@@ -44,7 +44,7 @@ instalar_servico() {
 instalar_servicos() {
     log "Abrindo menu de configuração de serviços"
     local selecao
-    selecao=$(dialog --title "UP-ISP :: Configuração de serviços" \
+    selecao=$(dialog --separate-output --title "SETUP :: Configuração de serviços" \
         --checklist "Selecione com ESPAÇO o que deseja executar e confirme com ENTER:" 20 78 6 \
         "MONITORAMENTO"  "Zabbix + Grafana"       OFF \
         "DNS RECURSIVO"  "Unbound + FRR (BGP)"   OFF \
@@ -56,17 +56,17 @@ instalar_servicos() {
 
     [ -z "$selecao" ] && { log "Nenhum serviço selecionado"; return 0; }
 
-    eval "local itens=($selecao)"
-
-    for item in "${itens[@]}"; do
+    local item
+    while IFS= read -r item; do
+        [ -z "$item" ] && continue
         case "$item" in
             "MONITORAMENTO") instalar_servico "$SCRIPT_DIR/scripts/services/monitoring.sh" "MONITORAMENTO" ;;
             "DNS RECURSIVO")  instalar_servico "$SCRIPT_DIR/scripts/services/dns-recursivo.sh" "DNS RECURSIVO" ;;
             "FTP")            instalar_servico "$SCRIPT_DIR/scripts/services/ftp.sh" "FTP" ;;
         esac
-    done
+    done <<< "$selecao"
 
-    dialog --title "UP-ISP :: Serviços" \
+    dialog --title "SETUP :: Serviços" \
         --msgbox "Serviços concluídos.\n\nLog completo: $LOG_FILE" 9 60
     log "Serviços finalizados"
 }
@@ -76,7 +76,7 @@ instalar_servicos() {
 # ─────────────────────────────────────────────────────────────
 
 mostrar_menu() {
-    dialog --title "UP-ISP :: Setup do servidor" \
+    dialog --separate-output --title "SETUP :: Setup do servidor" \
         --checklist "Selecione com ESPAÇO e confirme com ENTER:" 22 78 12 \
         "SOURCES"    "Atualizar /etc/apt/sources.list (trixie)"       OFF \
         "UPDATE"     "Atualizar sistema (update/upgrade/dist-upgrade)" OFF \
@@ -94,9 +94,9 @@ mostrar_menu() {
 }
 
 executar_selecionados() {
-    eval "local itens=($1)"
-
-    for item in "${itens[@]}"; do
+    local item
+    while IFS= read -r item; do
+        [ -z "$item" ] && continue
         case "$item" in
             SOURCES)   atualizar_sources_list ;;
             UPDATE)    atualizar_sistema ;;
@@ -111,7 +111,7 @@ executar_selecionados() {
             SERVICOS)  instalar_servicos ;;
             LIMPEZA)   rm -f "$APT_LOG"; log "Temporários removidos" ;;
         esac
-    done
+    done <<< "$1"
 }
 
 # ─────────────────────────────────────────────────────────────
@@ -125,13 +125,13 @@ main() {
     selecao=$(mostrar_menu) || { echo "Cancelado pelo usuário."; exit 0; }
 
     if [ -z "$selecao" ]; then
-        dialog --title "UP-ISP :: Setup" --msgbox "Nenhuma opção selecionada. Encerrando." 8 60
+        dialog --title "SETUP :: Setup" --msgbox "Nenhuma opção selecionada. Encerrando." 8 60
         exit 0
     fi
 
     executar_selecionados "$selecao"
 
-    dialog --title "UP-ISP :: Setup concluído" \
+    dialog --title "SETUP :: Setup concluído" \
         --msgbox "✅ Tudo pronto!\n\nLog: $LOG_FILE" 10 60
 }
 
