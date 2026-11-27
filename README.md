@@ -162,12 +162,14 @@ APT setup for Debian 13 (Trixie) · full upgrade · admin utilities · Vim confi
 |---|---|
 | Protocol | SSH 2 only |
 | Root login | `PermitRootLogin prohibit-password` |
-| Custom port | `SSH_PORT` (default **`29019`**) |
+| Custom port | Asked interactively (default `SSH_PORT` = **`29019`**, range 1-65535) |
 | Debian banner | Disabled |
 | Pre-auth banner | Enabled |
 | Validation | `sshd -t` before every restart |
 
 > ⚠️ **Heads up:** confirm the new SSH port is allowed by your firewall *before* applying this remotely — nobody wants to get locked out of a box three states away.
+>
+> 💬 Selecting **SSH** in the menu opens a dialog asking for the port (1-65535), pre-filled with `SSH_PORT`. Cancelling the dialog keeps the current value.
 
 ### 🛠️ Administrative Environment
 `fzf` · `grc` · `bash-completion` · colored output · custom `ls`/network aliases · standardized prompt.
@@ -179,7 +181,7 @@ Adds your public key to `/root/.ssh/authorized_keys` with correct permissions. T
 
 ### 🪧 Login Banners
 - **Pre-auth:** `/etc/issue.net` shows an access notice before login.
-- **Post-auth:** dynamic profile script prints hostname, local IP, date/time, and an access notice on every login.
+- **Post-auth:** dynamic profile script uses the hostname as the box title and prints local IP, date/time, and an access notice on every login.
 
 ---
 
@@ -200,18 +202,19 @@ Modular by design — drop a new standalone script into `scripts/services/` and 
 ```text
 SETUP :: Setup do servidor
 
-[ ] SOURCES
-[ ] UPDATE
-[ ] SSH
-[ ] PACOTES
-[ ] BASHCOMP
-[ ] VIM
-[ ] BASHRC
-[ ] SSHKEY
-[ ] BANNERPRE
-[ ] BANNERPOS
-[ ] SERVICOS
-[ ] LIMPEZA
+  PREPARAR   Sources, upgrade, packages and environment
+  SSH        Port, key and banners
+  SERVICOS   Zabbix, DNS and FTP
+  LIMPEZA    Clear temporary files
+  SAIR       Exit
+```
+
+Each category opens a submenu with the granular options:
+
+```text
+PREPARAR > SOURCES / UPDATE / PACOTES / BASHCOMP / VIM / BASHRC
+SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
+SERVICOS > MONITORAMENTO / DNS RECURSIVO / FTP
 ```
 
 One tool, many server roles:
@@ -250,7 +253,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 | Variable | Default | Used by | Purpose |
 |---|---|---|---|
 | `SSH_PUB_KEY` | *(interactive prompt)* | SSH key | Public key added to `/root/.ssh/authorized_keys` |
-| `SSH_PORT` | `29019` | SSH config | Custom SSH port |
+| `SSH_PORT` | `29019` | SSH config | Default value pre-filled in the port prompt |
 | `DB_PASS` | *(required)* | Monitoring / FTP | Password of the service DB user (`zabbix` / `pureftpd`) |
 | `DB_ROOT_PASS` | *(empty = socket auth)* | Monitoring / FTP | MariaDB root password, only when root does not use socket authentication |
 | `FTP_PASS` | *(generated)* | FTP | Password for seeded FTP accounts; generated and saved to `CRED_FILE` on first install when omitted |

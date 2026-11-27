@@ -72,24 +72,39 @@ instalar_servicos() {
 }
 
 # ─────────────────────────────────────────────────────────────
-# Menu principal
+# Menus (categoria -> submenu)
 # ─────────────────────────────────────────────────────────────
 
 mostrar_menu() {
-    dialog --separate-output --title "SETUP :: Setup do servidor" \
-        --checklist "Selecione com ESPAÇO e confirme com ENTER:" 22 78 12 \
-        "SOURCES"    "Atualizar /etc/apt/sources.list (trixie)"       OFF \
-        "UPDATE"     "Atualizar sistema (update/upgrade/dist-upgrade)" OFF \
-        "SSH"        "Configurar SSH (porta $SSH_PORT)"               OFF \
-        "PACOTES"    "Instalar pacotes essenciais"                    OFF \
-        "BASHCOMP"   "Ativar bash-completion global"                  OFF \
-        "VIM"        "Configurar vim (syntax, indentação)"            OFF \
-        "BASHRC"     "Aliases e prompt no .bashrc do root"            OFF \
-        "SSHKEY"     "Adicionar chave SSH pública ao root"            OFF \
-        "BANNERPRE"  "Banner pré-login (/etc/issue.net)"              OFF \
-        "BANNERPOS"  "Banner pós-login dinâmico"                      OFF \
-        "SERVICOS"   "Instalar serviços (Zabbix, DNS, FTP etc)"      OFF \
-        "LIMPEZA"    "Remover temporários ao final"                   OFF \
+    dialog --title "SETUP :: Setup do servidor" \
+        --menu "Escolha uma categoria:" 16 58 5 \
+        "PREPARAR"  "Sources, upgrade, pacotes e ambiente" \
+        "SSH"       "Porta, chave e banners" \
+        "SERVICOS"  "Zabbix, DNS e FTP" \
+        "LIMPEZA"   "Remover temporários" \
+        "SAIR"      "Encerrar" \
+        3>&1 1>&2 2>&3
+}
+
+menu_preparar() {
+    dialog --separate-output --title "SETUP :: Preparar" \
+        --checklist "Selecione com ESPAÇO e confirme com ENTER:" 18 72 6 \
+        "SOURCES"   "Atualizar sources.list (trixie)"      OFF \
+        "UPDATE"    "Atualizar sistema"                    OFF \
+        "PACOTES"   "Instalar pacotes essenciais"          OFF \
+        "BASHCOMP"  "Ativar bash-completion global"        OFF \
+        "VIM"       "Configurar vim"                       OFF \
+        "BASHRC"    "Aliases e prompt do root"             OFF \
+        3>&1 1>&2 2>&3
+}
+
+menu_ssh() {
+    dialog --separate-output --title "SETUP :: SSH" \
+        --checklist "Selecione com ESPAÇO e confirme com ENTER:" 16 72 4 \
+        "SSH"       "Configurar SSH (informe a porta)"     OFF \
+        "SSHKEY"    "Adicionar chave pública ao root"      OFF \
+        "BANNERPRE" "Banner pré-login (/etc/issue.net)"    OFF \
+        "BANNERPOS" "Banner pós-login dinâmico"            OFF \
         3>&1 1>&2 2>&3
 }
 
@@ -100,7 +115,7 @@ executar_selecionados() {
         case "$item" in
             SOURCES)   atualizar_sources_list ;;
             UPDATE)    atualizar_sistema ;;
-            SSH)       configurar_ssh ;;
+            SSH)       solicitar_porta_ssh; configurar_ssh ;;
             PACOTES)   instalar_pacotes ;;
             BASHCOMP)  configurar_bash_completion_global ;;
             VIM)       configurar_vim ;;
@@ -114,6 +129,28 @@ executar_selecionados() {
     done <<< "$1"
 }
 
+executar_categoria() {
+    local categoria="$1" selecao
+
+    case "$categoria" in
+        PREPARAR)
+            selecao=$(menu_preparar) || return 0
+            executar_selecionados "$selecao"
+            ;;
+        SSH)
+            selecao=$(menu_ssh) || return 0
+            executar_selecionados "$selecao"
+            ;;
+        SERVICOS)
+            instalar_servicos
+            ;;
+        LIMPEZA)
+            rm -f "$APT_LOG"
+            log "Temporários removidos"
+            ;;
+    esac
+}
+
 # ─────────────────────────────────────────────────────────────
 # Main
 # ─────────────────────────────────────────────────────────────
@@ -121,15 +158,16 @@ executar_selecionados() {
 main() {
     checar_dependencias
 
-    local selecao
-    selecao=$(mostrar_menu) || { echo "Cancelado pelo usuário."; exit 0; }
+    local opcao
+    while true; do
+        if ! opcao=$(mostrar_menu); then
+            echo "Cancelado pelo usuário."
+            exit 0
+        fi
 
-    if [ -z "$selecao" ]; then
-        dialog --title "SETUP :: Setup" --msgbox "Nenhuma opção selecionada. Encerrando." 8 60
-        exit 0
-    fi
-
-    executar_selecionados "$selecao"
+        [ "$opcao" = "SAIR" ] && break
+        executar_categoria "$opcao"
+    done
 
     dialog --title "SETUP :: Setup concluído" \
         --msgbox "✅ Tudo pronto!\n\nLog: $LOG_FILE" 10 60

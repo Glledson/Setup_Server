@@ -162,12 +162,14 @@ Configuração de APT para Debian 13 (Trixie) · atualização completa · utili
 |---|---|
 | Protocolo | Apenas SSH 2 |
 | Login root | `PermitRootLogin prohibit-password` |
-| Porta personalizada | `SSH_PORT` (padrão **`29019`**) |
+| Porta personalizada | Perguntada interativamente (padrão `SSH_PORT` = **`29019`**, faixa 1-65535) |
 | Banner do Debian | Desabilitado |
 | Banner pré-autenticação | Habilitado |
 | Validação | `sshd -t` antes de cada reinício |
 
 > ⚠️ **Atenção:** confirme que a nova porta SSH está liberada no firewall *antes* de aplicar isso remotamente — ninguém quer ficar trancado para fora de um servidor a quilômetros de distância.
+>
+> 💬 Ao selecionar **SSH** no menu, um dialog pergunta a porta (1-65535), pré-preenchido com `SSH_PORT`. Cancelar mantém o valor atual.
 
 ### 🛠️ Ambiente Administrativo
 `fzf` · `grc` · `bash-completion` · saída colorida · aliases customizados de `ls`/rede · prompt padronizado.
@@ -179,7 +181,7 @@ Adiciona sua chave pública em `/root/.ssh/authorized_keys` com as permissões c
 
 ### 🪧 Banners de Login
 - **Pré-autenticação:** `/etc/issue.net` exibe o aviso de acesso antes do login.
-- **Pós-autenticação:** script dinâmico imprime hostname, IP local, data/hora e o aviso de acesso a cada login.
+- **Pós-autenticação:** script dinâmico usa o hostname como título da caixa e imprime IP local, data/hora e o aviso de acesso a cada login.
 
 ---
 
@@ -200,18 +202,19 @@ Modular por design — basta adicionar um script standalone em `scripts/services
 ```text
 SETUP :: Setup do servidor
 
-[ ] SOURCES
-[ ] UPDATE
-[ ] SSH
-[ ] PACOTES
-[ ] BASHCOMP
-[ ] VIM
-[ ] BASHRC
-[ ] SSHKEY
-[ ] BANNERPRE
-[ ] BANNERPOS
-[ ] SERVICOS
-[ ] LIMPEZA
+  PREPARAR   Sources, upgrade, pacotes e ambiente
+  SSH        Porta, chave e banners
+  SERVICOS   Zabbix, DNS e FTP
+  LIMPEZA    Remover temporários
+  SAIR       Encerrar
+```
+
+Cada categoria abre um submenu com as opções granulares:
+
+```text
+PREPARAR > SOURCES / UPDATE / PACOTES / BASHCOMP / VIM / BASHRC
+SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
+SERVICOS > MONITORAMENTO / DNS RECURSIVO / FTP
 ```
 
 Uma ferramenta, vários papéis de servidor:
@@ -250,7 +253,7 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | Variável | Padrão | Usado por | Finalidade |
 |---|---|---|---|
 | `SSH_PUB_KEY` | *(prompt interativo)* | Chave SSH | Chave pública adicionada em `/root/.ssh/authorized_keys` |
-| `SSH_PORT` | `29019` | Config. SSH | Porta SSH personalizada |
+| `SSH_PORT` | `29019` | Config. SSH | Valor padrão pré-preenchido no prompt da porta |
 | `DB_PASS` | *(obrigatório)* | Monitoramento / FTP | Senha do usuário de banco do serviço (`zabbix` / `pureftpd`) |
 | `DB_ROOT_PASS` | *(vazio = socket)* | Monitoramento / FTP | Senha do root do MariaDB, apenas se ele não usar autenticação por socket |
 | `FTP_PASS` | *(gerada)* | FTP | Senha das contas semeadas; gerada e salva em `CRED_FILE` na primeira instalação quando omitida |
