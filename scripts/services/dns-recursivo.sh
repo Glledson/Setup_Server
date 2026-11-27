@@ -190,14 +190,14 @@ collect_network_info() {
             IPV6_PREFIX=$(python3 -c "
 import ipaddress, sys
 try:
-    net = ipaddress.IPv6Network('${ipv6_address}/64', strict=False)
+    net = ipaddress.IPv6Network('${ipv6_address}/32', strict=False)
     print(str(net))
 except Exception:
     sys.exit(1)
 " 2>/dev/null) || IPV6_PREFIX=""
         fi
         if [[ -z "$IPV6_PREFIX" ]]; then
-            IPV6_PREFIX=$(echo "$ipv6_address" | awk -F: '{printf "%s:%s:%s:%s::/64\n",$1,$2,$3,$4}')
+            IPV6_PREFIX=$(echo "$ipv6_address" | awk -F: '{printf "%s:%s::/32\n",$1,$2}')
         fi
     else
         warn "IPv6 não detectado — configurações IPv6 serão omitidas."
