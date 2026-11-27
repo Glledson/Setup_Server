@@ -538,7 +538,7 @@ server:
     access-control: 127.0.0.1/32        allow
     access-control: ${DNS_LO_IPV4_1}/32 allow
     access-control: ${DNS_LO_IPV4_2}/32 allow
-    access-control: ${ipv4_address}/32  allow
+    access-control: ${ipv4_address}/22  allow
     access-control: 100.64.0.0/10       allow
     access-control: 192.168.0.0/16      allow
     access-control: 172.16.0.0/12       allow
