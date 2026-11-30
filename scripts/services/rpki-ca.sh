@@ -224,19 +224,30 @@ configurar_repo_nlnet() {
         return 0
     fi
 
-    local codename
+    local codename arch
     codename=$(. /etc/os-release 2>/dev/null && printf '%s' "${VERSION_CODENAME:-trixie}")
     [ -n "$codename" ] || codename="trixie"
+    arch=$(dpkg --print-architecture 2>/dev/null || printf 'amd64')
 
     step "Importando chave do repositorio..." \
         bash -c "curl -fsSL https://packages.nlnetlabs.nl/aptkey.asc \
             | gpg --dearmor --yes -o '$NLNET_KEYRING'"
     chmod 0644 "$NLNET_KEYRING"
 
-    step "Registrando repositorio ($codename)..." \
-        bash -c "printf '%s\n' \
-            'deb [arch=\$(dpkg --print-architecture) signed-by=$NLNET_KEYRING] $NLNET_REPO $codename main' \
-            > '$NLNET_LIST'"
+    # Escreve a linha "deb" com parametros posicionais: dentro de bash -c o
+    # conteudo entre apostrofos nao expande, entao $(...) viraria literal.
+    # shellcheck disable=SC2016 # "$1".."$5" sao expandidos pelo bash -c interno
+    step "Registrando repositorio ($codename/$arch)..." \
+        bash -c 'printf "deb [arch=%s signed-by=%s] %s %s main\n" "$1" "$2" "$3" "$4" > "$5"' _ \
+        "$arch" "$NLNET_KEYRING" "$NLNET_REPO" "$codename" "$NLNET_LIST"
+
+    if ! grep -Eq '^deb \[arch=[^]]+ signed-by=[^]]+\] https?://' "$NLNET_LIST" 2>/dev/null; then
+        die "falha ao escrever $NLNET_LIST (conteudo invalido)"
+    fi
+
+    if [ "$arch" != "amd64" ]; then
+        warn "a NLnet Labs publica pacotes para $codename somente em amd64 (detectado: $arch)"
+    fi
 
     step "Atualizando listas do APT..." apt-get update
 }
