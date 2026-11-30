@@ -24,6 +24,7 @@
 #   KRILL_USER        usuario do sistema (padrao: krill)
 #   KRILL_GROUP       grupo do sistema (padrao: krill)
 #   KRILL_CONF        caminho da configuracao (padrao: /etc/krill.conf)
+#   KRILL_YES         1 = nao pedir confirmacao (uso em automacao)
 
 set -euo pipefail
 
@@ -77,6 +78,7 @@ Variaveis de ambiente:
   KRILL_USER=$KRILL_USER
   KRILL_GROUP=$KRILL_GROUP
   KRILL_CONF=$KRILL_CONF
+  KRILL_YES=${KRILL_YES:-0}   (1 = nao pedir confirmacao)
 EOF
 }
 
@@ -94,32 +96,49 @@ tem_dialog() {
     command -v dialog > /dev/null 2>&1
 }
 
+# Ha terminal interativo? O setup_server.sh executa os servicos dentro de um
+# laco "while read ... done <<<", entao o stdin herdado fica em EOF — checar
+# apenas [ -t 0 ] faria o modulo achar que nao existe terminal e cancelar.
+# O terminal do operador continua acessivel em /dev/tty.
 tem_tty() {
+    if [ -c /dev/tty ] && { true < /dev/tty; } 2> /dev/null; then
+        return 0
+    fi
     [ -t 0 ] && [ -t 1 ]
 }
 
 dialog_msg() {
     local titulo="$1" texto="$2"
     if tem_dialog && tem_tty; then
-        dialog --title "$titulo" --msgbox "$texto" 16 76 || true
+        dialog --title "$titulo" --msgbox "$texto" 16 76 < /dev/tty || true
     else
         printf '%s\n' "$texto"
     fi
 }
 
 dialog_confirm() {
-    local titulo="$1" texto="$2" padrao="${3:-sim}" resposta=""
+    local titulo="$1" texto="$2" padrao="${3:-sim}" resposta="" rc=0
+
     if tem_dialog && tem_tty; then
         if [ "$padrao" = "nao" ]; then
-            dialog --title "$titulo" --yesno "$texto" 14 74 --defaultno
+            dialog --title "$titulo" --yesno "$texto" 14 74 --defaultno < /dev/tty || rc=$?
         else
-            dialog --title "$titulo" --yesno "$texto" 14 74
+            dialog --title "$titulo" --yesno "$texto" 14 74 < /dev/tty || rc=$?
         fi
-        return $?
+        case "$rc" in
+            0) return 0 ;;
+            1) return 1 ;;
+            *) warn "dialog falhou (rc=$rc) — confirmacao recusada"; return 1 ;;
+        esac
+    fi
+
+    if ! tem_tty; then
+        warn "sem terminal interativo — use KRILL_YES=1 para confirmar automaticamente"
+        return 1
     fi
 
     printf '%s [s/N]: ' "$texto"
-    if ! IFS= read -r resposta; then
+    if ! IFS= read -r resposta < /dev/tty; then
         printf '\n'
         return 1
     fi
@@ -135,10 +154,14 @@ perguntar_handle() {
         if tem_dialog && tem_tty; then
             handle=$(dialog --title "RPKI CA :: handle da CA" \
                 --inputbox "Informe o handle da CA (letras, numeros, '-' e '_'):" \
-                10 66 "$sugestao" 3>&1 1>&2 2>&3) || return 1
+                10 66 "$sugestao" 3>&1 1>&2 2>&3 < /dev/tty) || return 1
         else
+            if ! tem_tty; then
+                warn "sem terminal interativo — defina KRILL_CA_HANDLE"
+                return 1
+            fi
             printf 'Handle da CA [%s]: ' "$sugestao"
-            IFS= read -r handle || return 1
+            IFS= read -r handle < /dev/tty || return 1
             [ -n "$handle" ] || handle="$sugestao"
         fi
 
@@ -152,7 +175,7 @@ perguntar_handle() {
         if tem_dialog && tem_tty; then
             dialog --title "RPKI CA :: handle invalido" \
                 --msgbox "Use de 2 a 32 caracteres: letras, numeros, '-' ou '_'.\nO primeiro caractere deve ser letra ou numero." \
-                10 66
+                10 66 < /dev/tty
         else
             printf 'Handle invalido: use 2-32 caracteres [A-Za-z0-9_-].\n' >&2
         fi
@@ -560,10 +583,13 @@ main() {
     info "Token     : $KRILL_TOKEN"
     info "Handle    : ${KRILL_CA_HANDLE:-<perguntar>}"
 
-    if ! dialog_confirm "RPKI CA :: confirmar" \
-        "Instalar o Krill (CA) com estes parametros?\n\nConfig: $KRILL_CONF\nDados : $KRILL_CACHE_DIR\nURL   : https://127.0.0.1:$KRILL_PORT/" "sim"; then
-        info "Instalacao cancelada — nada foi alterado."
-        exit 0
+    if [ "${KRILL_YES:-0}" != "1" ]; then
+        if ! dialog_confirm "RPKI CA :: confirmar" \
+            "Instalar o Krill (CA) com estes parametros?\n\nConfig: $KRILL_CONF\nDados : $KRILL_CACHE_DIR\nURL   : https://127.0.0.1:$KRILL_PORT/" "sim"; then
+            info "Instalacao cancelada — nada foi alterado."
+            info "Para instalar sem confirmacao: KRILL_YES=1 bash $0"
+            exit 0
+        fi
     fi
 
     instalar_dependencias

@@ -60,7 +60,9 @@ instalar_servicos() {
     [ -z "$selecao" ] && { log "Nenhum serviço selecionado"; return 0; }
 
     local item
-    while IFS= read -r item; do
+    # Mesma ideia do executar_selecionados: manter o stdin livre para os
+    # modulos de servico (dialog, prompts de porta/ASN etc.).
+    while IFS= read -r -u 9 item; do
         [ -z "$item" ] && continue
         case "$item" in
             "MONITORAMENTO") instalar_servico "$SCRIPT_DIR/scripts/services/monitoring.sh" "MONITORAMENTO" ;;
@@ -70,7 +72,7 @@ instalar_servicos() {
             "RPKI VALIDADOR") instalar_servico "$SCRIPT_DIR/scripts/services/rpki-validador.sh" "RPKI VALIDADOR" ;;
             "RPKI CA")        instalar_servico "$SCRIPT_DIR/scripts/services/rpki-ca.sh" "RPKI CA" ;;
         esac
-    done <<< "$selecao"
+    done 9<<< "$selecao"
 
     dialog --title "SETUP :: Serviços" \
         --msgbox "Serviços concluídos.\n\nLog completo: $LOG_FILE" 9 60
@@ -116,7 +118,9 @@ menu_ssh() {
 
 executar_selecionados() {
     local item
-    while IFS= read -r item; do
+    # Le a lista no fd 9 para nao consumir o stdin: os modulos chamados aqui
+    # precisam do terminal (dialog/read) e herdariam EOF de um here-string.
+    while IFS= read -r -u 9 item; do
         [ -z "$item" ] && continue
         case "$item" in
             SOURCES)   atualizar_sources_list ;;
@@ -132,7 +136,7 @@ executar_selecionados() {
             SERVICOS)  instalar_servicos ;;
             LIMPEZA)   rm -f "$APT_LOG"; log "Temporários removidos" ;;
         esac
-    done <<< "$1"
+    done 9<<< "$1"
 }
 
 executar_categoria() {

@@ -17,6 +17,7 @@
 #   RPKI_FRR_ROV     1|0|ask — habilita ROV no FRR local (padrao: ask)
 #   RPKI_CONFIG      caminho da configuracao (padrao: /etc/routinator/routinator.conf)
 #   RPKI_CACHE_DIR   cache local do repositorio (padrao: /var/lib/routinator/rpki-cache)
+#   RPKI_YES         1 = nao pedir confirmacao (uso em automacao)
 #   FRR_CONF, FRR_DAEMONS, BACKUP_DIR (via lib/common.sh)
 
 set -euo pipefail
@@ -66,6 +67,7 @@ Variaveis de ambiente:
   RPKI_FRR_ROV=$RPKI_FRR_ROV   (1|0|ask)
   RPKI_CONFIG=$RPKI_CONFIG
   RPKI_CACHE_DIR=$RPKI_CACHE_DIR
+  RPKI_YES=${RPKI_YES:-0}   (1 = nao pedir confirmacao)
 EOF
 }
 
@@ -83,14 +85,21 @@ tem_dialog() {
     command -v dialog > /dev/null 2>&1
 }
 
+# Ha terminal interativo? O setup_server.sh executa os servicos dentro de um
+# laco "while read ... done <<<", entao o stdin herdado fica em EOF — checar
+# apenas [ -t 0 ] faria o modulo achar que nao existe terminal e cancelar.
+# O terminal do operador continua acessivel em /dev/tty.
 tem_tty() {
+    if [ -c /dev/tty ] && { true < /dev/tty; } 2> /dev/null; then
+        return 0
+    fi
     [ -t 0 ] && [ -t 1 ]
 }
 
 dialog_msg() {
     local titulo="$1" texto="$2"
     if tem_dialog && tem_tty; then
-        dialog --title "$titulo" --msgbox "$texto" 14 74 || true
+        dialog --title "$titulo" --msgbox "$texto" 14 74 < /dev/tty || true
     else
         printf '%s\n' "$texto"
     fi
@@ -98,18 +107,28 @@ dialog_msg() {
 
 dialog_confirm() {
     # $1 titulo, $2 texto, $3 padrao (sim|nao)
-    local titulo="$1" texto="$2" padrao="${3:-sim}" resposta=""
+    local titulo="$1" texto="$2" padrao="${3:-sim}" resposta="" rc=0
+
     if tem_dialog && tem_tty; then
         if [ "$padrao" = "nao" ]; then
-            dialog --title "$titulo" --yesno "$texto" 14 74 --defaultno
+            dialog --title "$titulo" --yesno "$texto" 14 74 --defaultno < /dev/tty || rc=$?
         else
-            dialog --title "$titulo" --yesno "$texto" 14 74
+            dialog --title "$titulo" --yesno "$texto" 14 74 < /dev/tty || rc=$?
         fi
-        return $?
+        case "$rc" in
+            0) return 0 ;;
+            1) return 1 ;;
+            *) warn "dialog falhou (rc=$rc) — confirmacao recusada"; return 1 ;;
+        esac
+    fi
+
+    if ! tem_tty; then
+        warn "sem terminal interativo — use RPKI_YES=1 para confirmar automaticamente"
+        return 1
     fi
 
     printf '%s [s/N]: ' "$texto"
-    if ! IFS= read -r resposta; then
+    if ! IFS= read -r resposta < /dev/tty; then
         printf '\n'
         return 1
     fi
@@ -432,10 +451,13 @@ main() {
     info "Cache : $RPKI_CACHE_DIR"
     info "Log   : $RPKI_LOG_LEVEL / refresh ${RPKI_REFRESH}s"
 
-    if ! dialog_confirm "RPKI VALIDADOR :: confirmar" \
-        "Instalar o Routinator com estes parametros?\n\nRTR : $rtr_host:$rtr_port\nHTTP: $http_host:$http_port" "sim"; then
-        info "Instalacao cancelada — nada foi alterado."
-        exit 0
+    if [ "${RPKI_YES:-0}" != "1" ]; then
+        if ! dialog_confirm "RPKI VALIDADOR :: confirmar" \
+            "Instalar o Routinator com estes parametros?\n\nRTR : $rtr_host:$rtr_port\nHTTP: $http_host:$http_port" "sim"; then
+            info "Instalacao cancelada — nada foi alterado."
+            info "Para instalar sem confirmacao: RPKI_YES=1 bash $0"
+            exit 0
+        fi
     fi
 
     instalar_dependencias

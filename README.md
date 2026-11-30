@@ -295,6 +295,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `RPKI_CONFIG` | `/etc/routinator/routinator.conf` | RPKI Validator | Routinator configuration file |
 | `RPKI_CACHE_DIR` | `/var/lib/routinator/rpki-cache` | RPKI Validator | Routinator repository cache |
 | `RPKI_WAIT_SECONDS` | `180` | RPKI Validator | How long to wait for the first valid VRPs |
+| `RPKI_YES` | `0` | RPKI Validator | `1` skips the confirmation prompt (unattended runs) |
 | `KRILL_LOG_LEVEL` | `warn` | RPKI CA | Krill log level (`off`/`error`/`warn`/`info`/`debug`/`trace`) |
 | `KRILL_CACHE_DIR` | `/var/lib/krill/data` | RPKI CA | Krill data directory |
 | `KRILL_TOKEN` | `/root/krill_token.txt` | RPKI CA | Admin token file (chmod 600, preserved on re-run) |
@@ -304,6 +305,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `KRILL_PORT` | `3000` | RPKI CA | Krill HTTPS port (localhost only) |
 | `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | Public base URI (needed when acting as parent/publication server) |
 | `KRILL_CONF` | `/etc/krill.conf` | RPKI CA | Krill configuration file |
+| `KRILL_YES` | `0` | RPKI CA | `1` skips the confirmation prompt (unattended runs) |
 | `DISABLE_APPARMOR` | `0` | DNS Recursive | Set to `1` to disable AppArmor through GRUB (off by default) |
 | `CLIENT_NET` | *(auto)* | DNS Recursive | Client network in CIDR notation; set as an environment variable, not a CLI flag |
 | `UNBOUND_MSG_CACHE` | `auto (RAM)` | DNS Recursive | Overrides Unbound `msg-cache-size` |
