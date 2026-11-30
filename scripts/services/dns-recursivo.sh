@@ -154,6 +154,16 @@ backup_file() {
     [[ -f "$file" ]] && cp -p "$file" "$BACKUP_DIR/$(basename "$file").bak" 2>/dev/null || true
 }
 
+# Extrai o bloco gerenciado pelo rpki-validador.sh, se presente.
+# Assim a regeneracao do frr.conf nao apaga a configuracao de ROV.
+extrair_bloco_rpki() {
+    local arquivo="$1"
+    [[ -f "$arquivo" ]] || return 0
+    awk '/^# >>> RPKI ROV START/ { dentro = 1 }
+         dentro { print }
+         /^# <<< RPKI ROV END/ { dentro = 0 }' "$arquivo"
+}
+
 # =============================================================================
 # SEÇÃO 1 — COLETA DE INFORMAÇÕES DE REDE E ASN
 # =============================================================================
@@ -638,6 +648,10 @@ configure_bgp() {
     backup_file "/etc/frr/frr.conf"
     backup_file "/etc/frr/daemons"
 
+    local rpki_bloco=""
+    rpki_bloco=$(mktemp)
+    extrair_bloco_rpki /etc/frr/frr.conf > "$rpki_bloco"
+
     sed -i 's/^bgpd=no$/bgpd=yes/' /etc/frr/daemons
 
     if ! grep -q "^vtysh_enable=yes" /etc/frr/daemons; then
@@ -700,8 +714,27 @@ ip prefix-list IBGP-V4-OUT seq 999 deny any${v6_prefix_lists}
 end
 FRRCONF
 
+    if [[ -s "$rpki_bloco" ]]; then
+        local tmp_com_rpki
+        tmp_com_rpki=$(mktemp)
+        awk -v blk="$rpki_bloco" '
+            { linhas[++n] = $0 }
+            END {
+                ultimo = 0
+                for (i = 1; i <= n; i++) if (linhas[i] == "end") ultimo = i
+                if (ultimo == 0) ultimo = n + 1
+                for (i = 1; i < ultimo; i++) print linhas[i]
+                while ((getline linha < blk) > 0) print linha
+                close(blk)
+                for (i = ultimo; i <= n; i++) print linhas[i]
+            }
+        ' "$tmp_frr" > "$tmp_com_rpki"
+        mv "$tmp_com_rpki" "$tmp_frr"
+        info "Bloco RPKI/ROV existente preservado no frr.conf."
+    fi
+
     step "Escrevendo frr.conf..." bash -c "cat '$tmp_frr' > /etc/frr/frr.conf"
-    rm -f "$tmp_frr"
+    rm -f "$tmp_frr" "$rpki_bloco"
 
     step "Reiniciando FRR..." systemctl restart frr.service
     step "Habilitando FRR no boot..." systemctl enable frr.service

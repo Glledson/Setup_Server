@@ -60,6 +60,7 @@ Implantar um servidor de produção vai além de instalar um SO. Este projeto au
 ✅ Infraestrutura DNS recursivo com Unbound + FRR (BGP)
 ✅ Zonas de DNS reverso com BIND9 (blocos IPv4 alinhados + IPv6 /32)
 ✅ Servidor FTP com Pure-FTPd + MariaDB
+✅ RPKI: Routinator (validação/ROV) e Krill (autoridade certificadora)
 
 Fazer isso manualmente em dezenas de servidores não escala — **o Setup Server transforma isso em um fluxo repetível, de um comando.**
 
@@ -95,7 +96,9 @@ Setup_Server/
 │       ├── dns-recursivo.sh
 │       ├── dns-reverso.sh
 │       ├── ftp.sh
-│       └── monitoring.sh
+│       ├── monitoring.sh
+│       ├── rpki-ca.sh
+│       └── rpki-validador.sh
 │
 ├── .shellcheckrc
 ├── LICENSE
@@ -145,9 +148,14 @@ O orquestrador carrega (`source`) os módulos de `lib/` e os estágios numerados
         ▼           ▼           ▼           ▼
    Monitoramento  DNS Recursivo  DNS Reverso   FTP
    Zabbix+Graf    Unbound+FRR    BIND9 zones  Pure-FTPd
-                     │
-                     ▼
-          Servidor em Produção
+        │
+        └──────────────┬──────────────┐
+                       ▼              ▼
+                 RPKI Validator     RPKI CA
+                 Routinator + FRR   Krill (CA)
+                       │
+                       ▼
+              Servidor em Produção
 ```
 
 O administrador sempre mantém o controle sobre quais componentes entram em cada servidor.
@@ -195,6 +203,8 @@ Adiciona sua chave pública em `/root/.ssh/authorized_keys` com as permissões c
 | 🌐 DNS Recursivo | `scripts/services/dns-recursivo.sh` | Unbound + FRR (BGP) |
 | 🔎 DNS Reverso | `scripts/services/dns-reverso.sh` | Zonas reversas BIND9 (blocos IPv4 CIDR alinhados + IPv6 /32) |
 | 🗂️ FTP | `scripts/services/ftp.sh` | Pure-FTPd com backend MariaDB |
+| 🛡️ RPKI Validador | `scripts/services/rpki-validador.sh` | Routinator (RTR `127.0.0.1:3323`, HTTP `127.0.0.1:8323`) + ROV opcional no FRR |
+| 🪪 RPKI CA | `scripts/services/rpki-ca.sh` | Krill CA (`127.0.0.1:3000`) com requests RFC 8183 de child e publisher |
 
 Modular por design — basta adicionar um script standalone em `scripts/services/` e registrá-lo no menu do `setup_server.sh`.
 
@@ -207,7 +217,7 @@ SETUP :: Setup do servidor
 
   PREPARAR   Sources, upgrade, pacotes e ambiente
   SSH        Porta, chave e banners
-  SERVICOS   Zabbix, DNS recursivo/reverso e FTP
+  SERVICOS   Zabbix, DNS, FTP e RPKI
   LIMPEZA    Remover temporários
   SAIR       Encerrar
 ```
@@ -217,7 +227,7 @@ Cada categoria abre um submenu com as opções granulares:
 ```text
 PREPARAR > SOURCES / UPDATE / PACOTES / BASHCOMP / VIM / BASHRC
 SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
-SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / FTP
+SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / FTP / RPKI VALIDADOR / RPKI CA
 ```
 
 O `DNS REVERSO` usa os mesmos prompts de ASN, domínio, bloco e IPv6 do script standalone.
@@ -228,6 +238,9 @@ Uma ferramenta, vários papéis de servidor:
 🌐 Servidor DNS       🔎 DNS Reverso          📊 Servidor de Monitoramento   🗂️ Servidor FTP
 └── DNS Recursivo     └── Zonas BIND9        └── Zabbix + Grafana          └── Pure-FTPd + MariaDB
     (Unbound + FRR)
+
+🛡️ RPKI Validador     🪪 RPKI CA
+└── Routinator + FRR  └── Krill
 ```
 
 ---
@@ -274,6 +287,23 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `SSL_PATH` | `/etc/ssl/private` | FTP | Diretório do certificado TLS |
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Arquivo com a senha FTP gerada, o hash SHA-512 e `DB_PASS` (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoramento / FTP | Use `1` **apenas em laboratório** para aceitar senhas padrão legadas |
+| `RPKI_RTR_LISTEN` | `127.0.0.1:3323,[::1]:3323` | RPKI Validador | Endereços de escuta RTR (separados por vírgula) |
+| `RPKI_HTTP_LISTEN` | `127.0.0.1:8323,[::1]:8323` | RPKI Validador | Endereços HTTP de status/validade (mantenha em localhost) |
+| `RPKI_LOG_LEVEL` | `INFO` | RPKI Validador | Nível de log do Routinator |
+| `RPKI_REFRESH` | `600` | RPKI Validador | Intervalo de atualização dos repositórios (segundos) |
+| `RPKI_FRR_ROV` | `ask` | RPKI Validador | `1`/`0`/`ask` — injeta o bloco RPKI/ROV no `frr.conf` |
+| `RPKI_CONFIG` | `/etc/routinator/routinator.conf` | RPKI Validador | Arquivo de configuração do Routinator |
+| `RPKI_CACHE_DIR` | `/var/lib/routinator/rpki-cache` | RPKI Validador | Cache dos repositórios RPKI |
+| `RPKI_WAIT_SECONDS` | `180` | RPKI Validador | Tempo de espera pelos primeiros VRPs válidos |
+| `KRILL_LOG_LEVEL` | `warn` | RPKI CA | Nível de log do Krill (`off`/`error`/`warn`/`info`/`debug`/`trace`) |
+| `KRILL_CACHE_DIR` | `/var/lib/krill/data` | RPKI CA | Diretório de dados do Krill |
+| `KRILL_TOKEN` | `/root/krill_token.txt` | RPKI CA | Arquivo do token admin (chmod 600, preservado na reexecução) |
+| `KRILL_CRED_FILE` | `/root/krill_credenciais.txt` | RPKI CA | Resumo de credenciais (chmod 600) |
+| `KRILL_CA_DIR` | `/root/rpki-ca` | RPKI CA | XMLs RFC 8183 e notas do fluxo |
+| `KRILL_CA_HANDLE` | *(prompt interativo)* | RPKI CA | Handle da CA usado pelo `krillc` |
+| `KRILL_PORT` | `3000` | RPKI CA | Porta HTTPS do Krill (somente localhost) |
+| `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | URI pública base (necessária ao atuar como parent/publication server) |
+| `KRILL_CONF` | `/etc/krill.conf` | RPKI CA | Arquivo de configuração do Krill |
 | `DISABLE_APPARMOR` | `0` | DNS Recursivo | Use `1` para desativar AppArmor via GRUB (desativado por padrão) |
 | `CLIENT_NET` | *(auto)* | DNS Recursivo | Rede de clientes em CIDR; defina como variável de ambiente, não como flag de CLI |
 | `UNBOUND_MSG_CACHE` | `auto (RAM)` | DNS Recursivo | Sobrescreve `msg-cache-size` do Unbound |
@@ -297,6 +327,8 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 > O serviço `dns-recursivo.sh` aceita as flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. A rede de clientes é definida pela variável de ambiente `CLIENT_NET=CIDR` (padrão: auto a partir da interface principal), não como flag de CLI. O reboot automático é **opcional** e é cancelado se alguma etapa falhar.
 >
 > O serviço `dns-reverso.sh` está disponível em `SERVICOS > DNS REVERSO` e também de forma standalone. Ele pergunta **ASN**, **domínio**, **bloco IPv4** (1/2/4/8/16/32 zonas) e **um endereço IPv6** (usado para derivar uma zona `/32`). Os blocos são alinhados para baixo no CIDR correto: a partir de `.243` com 4 zonas, gera `181.191.240.0/22` (`.240` a `.243`). Os arquivos de zona usam o prefixo `AS<asn>-`, o `named.conf.local` é preservado entre os marcadores `# >>> DNS REVERSO START/END` e o `named-checkzone` roda antes de reiniciar o BIND.
+>
+> **Módulos RPKI.** O `RPKI VALIDADOR` instala o Routinator pelo repositório Debian da NLnet Labs e serve RTR em `127.0.0.1:3323`/`[::1]:3323`, com HTTP de status e validação em `127.0.0.1:8323`/`[::1]:8323`. Com `RPKI_FRR_ROV=ask` (padrão), ele pode inserir o cache `rpki` e o route-map `RPKI-ROV-IN` no `frr.conf` entre `# >>> RPKI ROV START` / `# <<< RPKI ROV END`; a aplicação desse route-map nos vizinhos BGP continua **manual**. Execute o módulo de DNS recursivo antes, para que o FRR e o `frr-rpki-rtrlib` existam (reexecuções do `dns-recursivo.sh` também preservam o bloco RPKI). O `RPKI CA` instala o Krill do mesmo repositório, escuta apenas em `127.0.0.1:3000`, cria a CA com handle e grava `child-request.xml` e `publisher-request.xml` em `/root/rpki-ca/`. Enviar o Child Request ao NIC.br e importar as respostas de parent/repositório com `krillc parents add` e `krillc repo configure` é uma etapa operacional e **não** é automatizada.
 
 #### Mapeamento dos blocos de DNS reverso
 
@@ -333,6 +365,11 @@ cat /root/ftp_credenciais.txt
 | Instalar apenas um serviço | `DB_PASS='senha-forte' bash scripts/services/monitoring.sh` |
 | Instalar zonas de DNS reverso | `bash scripts/services/dns-reverso.sh` (ou `SERVICOS > DNS REVERSO`) |
 | Pré-preencher os prompts do reverso | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
+| Instalar o validador RPKI | `bash scripts/services/rpki-validador.sh` (ou `SERVICOS > RPKI VALIDADOR`) |
+| Instalar a CA RPKI | `KRILL_CA_HANDLE=isp-ca bash scripts/services/rpki-ca.sh` (ou `SERVICOS > RPKI CA`) |
+| Verificar o status do Routinator | `curl -s http://127.0.0.1:8323/status` |
+| Consultar a origem de uma rota | `curl -s 'http://127.0.0.1:8323/validity?asn=267456&prefix=181.191.243.0/24'` |
+| Listar as CAs do Krill | `krillc list` |
 | Acompanhar o último provisionamento | `tail -f /var/log/setup.log` |
 | Validar a configuração SSH manualmente | `sshd -t` |
 | Verificar se a porta SSH personalizada está ouvindo | `ss -tlnp \| grep ${SSH_PORT:-29019}` |
@@ -349,6 +386,9 @@ cat /root/ftp_credenciais.txt
 | Arquivos de zona reversa | `/var/cache/bind/rev/AS<asn>-*` |
 | Credenciais FTP geradas | `/root/ftp_credenciais.txt` (chmod 600) |
 | Credenciais do monitoramento | `/root/monitoring_credenciais.txt` (chmod 600) |
+| Configuração / cache do Routinator | `/etc/routinator/routinator.conf`, `/var/lib/routinator/rpki-cache` |
+| Credenciais do Krill | `/root/krill_credenciais.txt` (chmod 600) |
+| Requests RFC 8183 | `/root/rpki-ca/child-request.xml`, `/root/rpki-ca/publisher-request.xml` |
 
 ---
 
@@ -357,9 +397,9 @@ cat /root/ftp_credenciais.txt
 - Debian 13 (Trixie)
 - Privilégios de root
 - Conexão com a internet
-- `apt` · `bash` · `systemd` · `dialog` (além de `openssl`, instalado automaticamente pelo módulo FTP)
+- `apt` · `bash` · `systemd` · `dialog` (além de `openssl`, instalado automaticamente pelos módulos FTP e RPKI CA)
 
-Alguns módulos de serviço têm dependências extras — confira o script em `scripts/services/`.
+Alguns módulos de serviço têm dependências extras — confira o script em `scripts/services/`. O Routinator e o Krill são instalados pelo repositório Debian da NLnet Labs (os pacotes para Trixie são publicados para `amd64`).
 
 ---
 

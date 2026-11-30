@@ -45,11 +45,13 @@ instalar_servicos() {
     log "Abrindo menu de configuração de serviços"
     local selecao
     selecao=$(dialog --separate-output --title "SETUP :: Configuração de serviços" \
-        --checklist "Selecione com ESPAÇO o que deseja executar e confirme com ENTER:" 20 78 6 \
+        --checklist "Selecione com ESPAÇO o que deseja executar e confirme com ENTER:" 21 78 7 \
         "MONITORAMENTO"  "Zabbix + Grafana"        OFF \
         "DNS RECURSIVO"  "Unbound + FRR (BGP)"    OFF \
         "DNS REVERSO"    "BIND9 (IPv4 + IPv6 /32)" OFF \
         "FTP"            "Pure-FTPd + MariaDB"    OFF \
+        "RPKI VALIDADOR" "Routinator (RPKI) + FRR" OFF \
+        "RPKI CA"        "Krill (CA)"              OFF \
         3>&1 1>&2 2>&3) || {
             log "Menu de serviços cancelado"
             return 0
@@ -65,6 +67,8 @@ instalar_servicos() {
             "DNS RECURSIVO")  instalar_servico "$SCRIPT_DIR/scripts/services/dns-recursivo.sh" "DNS RECURSIVO" ;;
             "DNS REVERSO")    instalar_servico "$SCRIPT_DIR/scripts/services/dns-reverso.sh" "DNS REVERSO" ;;
             "FTP")            instalar_servico "$SCRIPT_DIR/scripts/services/ftp.sh" "FTP" ;;
+            "RPKI VALIDADOR") instalar_servico "$SCRIPT_DIR/scripts/services/rpki-validador.sh" "RPKI VALIDADOR" ;;
+            "RPKI CA")        instalar_servico "$SCRIPT_DIR/scripts/services/rpki-ca.sh" "RPKI CA" ;;
         esac
     done <<< "$selecao"
 
@@ -82,7 +86,7 @@ mostrar_menu() {
         --menu "Escolha uma categoria:" 16 58 5 \
         "PREPARAR"  "Sources, upgrade, pacotes e ambiente" \
         "SSH"       "Porta, chave e banners" \
-        "SERVICOS"  "Zabbix, DNS recursivo/reverso e FTP" \
+        "SERVICOS"  "Zabbix, DNS, FTP e RPKI" \
         "LIMPEZA"   "Remover temporários" \
         "SAIR"      "Encerrar" \
         3>&1 1>&2 2>&3
