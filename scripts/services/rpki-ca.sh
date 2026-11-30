@@ -368,12 +368,21 @@ krill_exposto() {
     return 1
 }
 
-# URL para o operador: troca 0.0.0.0/:: pelo primeiro IP da maquina.
+# IP da interface usada como saida padrao (fallback: hostname -I).
+ip_da_interface() {
+    local ip
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null \
+        | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')
+    [ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    printf '%s' "$ip"
+}
+
+# URL para o operador: troca 0.0.0.0/:: pelo IP da interface.
 krill_url() {
     local ip
     ip=$(krill_ips | head -n1)
     case "$ip" in
-        0.0.0.0|::) ip=$(hostname -I 2>/dev/null | awk '{print $1}') ;;
+        0.0.0.0|::) ip=$(ip_da_interface) ;;
     esac
     printf 'https://%s:%s/' "${ip:-127.0.0.1}" "$KRILL_PORT"
 }
@@ -389,6 +398,15 @@ configurar_krill() {
 
     local cache="${KRILL_CACHE_DIR%/}/"
     local service_uri="$KRILL_SERVICE_URI"
+    local service_uri_auto=0
+
+    # Acesso pelo IP da interface: se o service_uri ainda for o padrao local,
+    # acompanha o endereco publicado (evita UI/links apontando para localhost).
+    if krill_exposto && [ "$service_uri" = "https://localhost:$KRILL_PORT/" ]; then
+        service_uri=$(krill_url)
+        service_uri_auto=1
+    fi
+
     case "$service_uri" in
         */) ;;
         *) service_uri="$service_uri/" ;;
@@ -438,8 +456,10 @@ EOF
     if krill_exposto; then
         warn "Krill escutando em $KRILL_IP:$KRILL_PORT (acessivel pela rede)"
         warn "UI/API usam certificado autoassinado; restrinja por firewall e mantenha o token em segredo"
-        if [ "$KRILL_SERVICE_URI" = "https://localhost:$KRILL_PORT/" ]; then
-            warn "KRILL_SERVICE_URI continua local; defina o FQDN publico se este Krill for parent/publication server"
+        if [ "$service_uri_auto" -eq 1 ]; then
+            warn "KRILL_SERVICE_URI ajustada para $service_uri (acesso pelo IP da interface)"
+        elif [ "${service_uri#https://localhost}" != "$service_uri" ]; then
+            warn "KRILL_SERVICE_URI continua local; use o FQDN publico se este Krill for parent/publication server"
         fi
     else
         ok "Krill escutando apenas em $KRILL_IP:$KRILL_PORT"

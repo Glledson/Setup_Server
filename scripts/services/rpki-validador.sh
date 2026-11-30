@@ -179,6 +179,15 @@ primeiro_host_port() {
     printf '%s %s' "$host" "$porta"
 }
 
+# IP da interface usada como saida padrao (fallback: hostname -I).
+ip_da_interface() {
+    local ip
+    ip=$(ip -4 route get 1.1.1.1 2>/dev/null \
+        | awk '{ for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit } }')
+    [ -n "$ip" ] || ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    printf '%s' "$ip"
+}
+
 # Lista, um por linha, os binds que nao sao loopback.
 binds_expostos() {
     local lista="$1" item host
@@ -473,7 +482,7 @@ resumo() {
     read -r rtr_host rtr_port <<< "$(primeiro_host_port "$RPKI_RTR_LISTEN")"
     read -r http_host http_port <<< "$(primeiro_host_port "$RPKI_HTTP_LISTEN")"
     case "$http_host" in
-        0.0.0.0|::) http_host=$(hostname -I 2>/dev/null | awk '{print $1}') ;;
+        0.0.0.0|::) http_host=$(ip_da_interface) ;;
     esac
     http_host="${http_host:-127.0.0.1}"
 

@@ -305,7 +305,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `KRILL_CA_HANDLE` | *(interactive prompt)* | RPKI CA | CA handle used by `krillc` |
 | `KRILL_PORT` | `3000` | RPKI CA | Krill HTTPS port |
 | `KRILL_IP` | `127.0.0.1` | RPKI CA | Listen address (comma-separated for several); `0.0.0.0` exposes the UI/API |
-| `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | Public base URI (needed when acting as parent/publication server) |
+| `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | Public base URI (needed when acting as parent/publication server); when exposed by IP and left at the default it becomes `https://<ip>:3000/` |
 | `KRILL_CONF` | `/etc/krill.conf` | RPKI CA | Krill configuration file |
 | `KRILL_YES` | `0` | RPKI CA | `1` skips the confirmation prompt (unattended runs) |
 | `DISABLE_APPARMOR` | `0` | DNS Recursive | Set to `1` to disable AppArmor through GRUB (off by default) |
@@ -339,8 +339,11 @@ Behavior can be adjusted through environment variables, without editing the scri
 > ```bash
 > RPKI_BIND_ALL=1 bash scripts/services/rpki-validador.sh
 > KRILL_IP=0.0.0.0 KRILL_CA_HANDLE=isp-ca bash scripts/services/rpki-ca.sh
-> # example firewall rules (adjust the source)
-> nft add rule inet filter input ip saddr <origem> tcp dport { 8323, 3000 } accept
+> # then, using the server interface IP:
+> #   http://<interface-ip>:8323/status
+> #   https://<interface-ip>:3000/
+> # example firewall rule (adjust the source)
+> nft add rule inet filter input ip saddr <source> tcp dport { 8323, 3000 } accept
 > ```
 >
 > Krill serves HTTPS with a self-signed certificate (browser warning) and its UI/API require the admin token. RTR (`3323`) and Routinator HTTP have no authentication — prefer keeping RTR on localhost or restrict it by source IP. If Krill will act as a parent/publication server for remote CAs, set `KRILL_SERVICE_URI` to the public FQDN (`https://...`).

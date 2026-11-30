@@ -305,7 +305,7 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `KRILL_CA_HANDLE` | *(prompt interativo)* | RPKI CA | Handle da CA usado pelo `krillc` |
 | `KRILL_PORT` | `3000` | RPKI CA | Porta HTTPS do Krill |
 | `KRILL_IP` | `127.0.0.1` | RPKI CA | Endereço(s) de escuta (separe por vírgula); `0.0.0.0` expõe a UI/API |
-| `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | URI pública base (necessária ao atuar como parent/publication server) |
+| `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | URI pública base (necessária ao atuar como parent/publication server); ao expor por IP e manter o padrão, é ajustada para `https://<ip>:3000/` |
 | `KRILL_CONF` | `/etc/krill.conf` | RPKI CA | Arquivo de configuração do Krill |
 | `KRILL_YES` | `0` | RPKI CA | `1` dispensa a confirmação (execução sem interação) |
 | `DISABLE_APPARMOR` | `0` | DNS Recursivo | Use `1` para desativar AppArmor via GRUB (desativado por padrão) |
@@ -339,6 +339,9 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 > ```bash
 > RPKI_BIND_ALL=1 bash scripts/services/rpki-validador.sh
 > KRILL_IP=0.0.0.0 KRILL_CA_HANDLE=isp-ca bash scripts/services/rpki-ca.sh
+> # depois, pelo IP da interface do servidor:
+> #   http://<ip-da-interface>:8323/status
+> #   https://<ip-da-interface>:3000/
 > # exemplo de regra de firewall (ajuste a origem)
 > nft add rule inet filter input ip saddr <origem> tcp dport { 8323, 3000 } accept
 > ```
