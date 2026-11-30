@@ -58,6 +58,7 @@ Deploying a production server involves more than installing an OS. This toolkit 
 ✅ Administrative environment customization (vim, bash, aliases)
 ✅ Monitoring with Zabbix + Grafana
 ✅ DNS recursive infrastructure with Unbound + FRR (BGP)
+✅ DNS reverse zones with BIND9 (aligned IPv4 blocks + IPv6 /32)
 ✅ FTP server with Pure-FTPd + MariaDB
 
 Doing this by hand across dozens of servers doesn't scale — **Setup Server turns it into a repeatable, one-command workflow.**
@@ -140,10 +141,10 @@ The orchestrator sources `lib/` and the numbered `scripts/` stages, keeping only
                     ▼
           Service Provisioning
                     │
-        ┌───────────┬───────────┐
-        ▼           ▼           ▼
-   Monitoring    DNS Recursive     FTP
-   Zabbix+Graf  Unbound+FRR    Pure-FTPd
+        ┌───────────┬───────────┬───────────┐
+        ▼           ▼           ▼           ▼
+   Monitoring   DNS Recursive  DNS Reverse    FTP
+   Zabbix+Graf  Unbound+FRR    BIND9 zones  Pure-FTPd
                      │
                      ▼
           Operational Server
@@ -192,7 +193,7 @@ Adds your public key to `/root/.ssh/authorized_keys` with correct permissions. T
 |---|---|---|
 | 📊 Monitoring | `scripts/services/monitoring.sh` | Zabbix (server + Agent 2) + Grafana |
 | 🌐 DNS Recursive | `scripts/services/dns-recursivo.sh` | Unbound + FRR (BGP) |
-| 🔎 DNS Reverse | `scripts/services/dns-reverso.sh` | BIND9 reverse zones (IPv4 CIDR blocks + IPv6 /32) — standalone |
+| 🔎 DNS Reverse | `scripts/services/dns-reverso.sh` | BIND9 reverse zones (aligned IPv4 CIDR blocks + IPv6 /32) |
 | 🗂️ FTP | `scripts/services/ftp.sh` | Pure-FTPd with MariaDB backend |
 
 Modular by design — drop a new standalone script into `scripts/services/` and register it in the service menu of `setup_server.sh`.
@@ -206,7 +207,7 @@ SETUP :: Setup do servidor
 
   PREPARAR   Sources, upgrade, packages and environment
   SSH        Port, key and banners
-  SERVICOS   Zabbix, DNS and FTP
+  SERVICOS   Zabbix, recursive/reverse DNS and FTP
   LIMPEZA    Clear temporary files
   SAIR       Exit
 ```
@@ -216,10 +217,10 @@ Each category opens a submenu with the granular options:
 ```text
 PREPARAR > SOURCES / UPDATE / PACOTES / BASHCOMP / VIM / BASHRC
 SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
-SERVICOS > MONITORAMENTO / DNS RECURSIVO / FTP
+SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / FTP
 ```
 
-The reverse-DNS module is currently standalone: `bash scripts/services/dns-reverso.sh`.
+`DNS REVERSO` opens the same ASN/domain/block/IPv6 prompts as the standalone script.
 
 One tool, many server roles:
 
@@ -256,6 +257,9 @@ Behavior can be adjusted through environment variables, without editing the scri
 
 | Variable | Default | Used by | Purpose |
 |---|---|---|---|
+| `LOG_FILE` | `/var/log/setup.log` | All modules | Main provisioning log |
+| `APT_LOG` | `/tmp/setup-apt.log` | Preparation | Temporary APT output |
+| `BACKUP_DIR` | `/root/setup_backup_<timestamp>` | All modules | Backup destination; reverse DNS saves `named.conf.local.bak` here |
 | `SSH_PUB_KEY` | *(interactive prompt)* | SSH key | Public key added to `/root/.ssh/authorized_keys` |
 | `SSH_PORT` | `29019` | SSH config | Default value pre-filled in the port prompt |
 | `DB_PASS` | *(required)* | Monitoring / FTP | Password of the service DB user (`zabbix` / `pureftpd`) |
@@ -265,13 +269,17 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `FTP_BASE_DIR` | `/var/pure-ftpd` | FTP | Base directory for FTP accounts |
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | File with the generated FTP password (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoring / FTP | Set to `1` **only in labs** to allow legacy default passwords |
-| `DISABLE_APPARMOR` | `0` | DNS | Set to `1` to disable AppArmor through GRUB (off by default) |
-| `ASN`, `DOMINIO`, `IPV6` | *(interactive prompt)* | DNS Reverso | Pre-filled values for the reverse-DNS prompts (block is chosen in a radiolist) |
-| `PRIMARY_IF` | *(auto)* | DNS Reverso | Interface used to detect the local IPv4/IPv6 |
-| `REV_DIR` | `/var/cache/bind/rev` | DNS Reverso | Directory for the generated zone files |
-| `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverso | Local zones file, preserved between markers |
-| `CONNTRACK_MAX` | `10000000` | DNS Reverso | `nf_conntrack_max` value |
-| `CONNTRACK_BUCKETS` | `1592000` | DNS Reverso | `nf_conntrack` module `buckets` parameter |
+| `DISABLE_APPARMOR` | `0` | DNS Recursive | Set to `1` to disable AppArmor through GRUB (off by default) |
+| `CLIENT_NET` | *(auto)* | DNS Recursive | Client network in CIDR notation used by the Unbound ACL |
+| `ASN` | *(interactive prompt)* | DNS Recursive / Reverse | AS number; also the prefix of generated reverse-zone files (`AS<asn>-*`) |
+| `DOMINIO` | *(interactive prompt)* | DNS Reverse | Domain used in the PTR records and SOA |
+| `BLOCO` | `4` | DNS Reverse | Default option in the IPv4 block radiolist (1/2/4/8/16/32) |
+| `IPV6` | *(auto/interactive)* | DNS Reverse | IPv6 address used to derive the single `/32` reverse zone |
+| `PRIMARY_IF` | *(auto)* | DNS Reverse | Interface used to detect the local IPv4/IPv6 |
+| `REV_DIR` | `/var/cache/bind/rev` | DNS Reverse | Directory for the generated zone files |
+| `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverse | Local zones file, preserved between markers |
+| `CONNTRACK_MAX` | `10000000` | DNS Reverse | `nf_conntrack_max` value |
+| `CONNTRACK_BUCKETS` | `1592000` | DNS Reverse | `nf_conntrack` module `buckets` parameter |
 
 > ⚠️ `DB_PASS` is mandatory for MariaDB-backed services. Legacy defaults (`ZABBIX-SETUP`, `FTP-SETUP`) are rejected unless `ALLOW_DEFAULT_PASSWORDS=1`.
 >
@@ -281,7 +289,20 @@ Behavior can be adjusted through environment variables, without editing the scri
 >
 > The `dns-recursivo.sh` service accepts `--reboot`, `--skip-bgp`, `--asn XXXXX` and `CLIENT_NET=CIDR` (client network; default: auto-detected from the primary interface). Automatic reboot is **opt-in** and is cancelled if any step fails.
 >
-> The `dns-reverso.sh` service prompts for ASN, domain, IPv4 block (1/2/4/8/16/32) and one IPv6 `/32` zone. Blocks are aligned downward to the correct CIDR: from `.243` with 4 zones it creates `181.191.240.0/22` (`.240`–`.243`). Zone files are prefixed with `AS<asn>-`, `named.conf.local` is preserved between `# >>> DNS REVERSO START/END` markers, and `named-checkzone` runs before BIND is restarted.
+> The `dns-reverso.sh` service is available both in `SERVICOS > DNS REVERSO` and standalone. It prompts for **ASN**, **domain**, **IPv4 block** (1/2/4/8/16/32 zones) and **one IPv6 address** (used to derive a `/32` zone). Blocks are aligned downward to the correct CIDR: from `.243` with 4 zones it creates `181.191.240.0/22` (`.240`–`.243`). Zone files are prefixed with `AS<asn>-`, `named.conf.local` is preserved between `# >>> DNS REVERSO START/END` markers, and `named-checkzone` runs before BIND is restarted.
+
+#### DNS Reverse block mapping
+
+| Local IPv4 | Zones | CIDR | Generated `/24` zones |
+|---|---:|---|---|
+| `181.191.243.198` | 1 | `/24` | `.243` |
+| `181.191.243.198` | 2 | `/23` | `.242`–`.243` |
+| `181.191.243.198` | 4 | `/22` | `.240`–`.243` |
+| `181.191.243.198` | 8 | `/21` | `.240`–`.247` |
+| `181.191.243.198` | 16 | `/20` | `.240`–`.255` |
+| `181.191.243.198` | 32 | `/19` | `.224`–`.255` |
+
+Cancelling any prompt aborts before sysctl/NTP/zone changes are applied.
 
 ---
 
@@ -303,7 +324,8 @@ cat /root/ftp_credenciais.txt
 |---|---|
 | Run full interactive setup | `./setup_server.sh` |
 | Install only one service | `bash scripts/services/monitoring.sh` |
-| Install reverse DNS zones | `bash scripts/services/dns-reverso.sh` |
+| Install reverse DNS zones | `bash scripts/services/dns-reverso.sh` (or `SERVICOS > DNS REVERSO`) |
+| Pre-fill reverse DNS prompts | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
 | Check the last provisioning run | `tail -f /var/log/setup.log` |
 | Validate SSH config manually | `sshd -t` |
 | Check the custom SSH port is listening | `ss -tlnp \| grep ${SSH_PORT:-29019}` |

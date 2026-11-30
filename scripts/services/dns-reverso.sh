@@ -4,7 +4,13 @@
 # Refatorado para o padrao modular Setup Server.
 #
 # Uso: bash scripts/services/dns-reverso.sh
-# Variaveis opcionais: PRIMARY_IF, BACKUP_DIR (via lib/common.sh)
+# Tambem disponivel no menu SERVICOS > DNS REVERSO do setup_server.sh.
+#
+# Variaveis opcionais:
+#   ASN, DOMINIO, BLOCO, IPV6  -> pre-enchem os prompts
+#   PRIMARY_IF                 -> interface usada para detectar IPv4/IPv6 local
+#   REV_DIR, NAMED_CONF_LOCAL  -> destino das zonas e arquivo de zonas locais
+#   CONNTRACK_MAX, CONNTRACK_BUCKETS, BACKUP_DIR (via lib/common.sh)
 
 set -euo pipefail
 
@@ -16,9 +22,10 @@ REV_DIR="${REV_DIR:-/var/cache/bind/rev}"
 NAMED_CONF_LOCAL="${NAMED_CONF_LOCAL:-/etc/bind/named.conf.local}"
 MARK_START="# >>> DNS REVERSO START"
 MARK_END="# <<< DNS REVERSO END"
+CANCELADO=0
 
 PACOTES=(
-    sudo curl wget whois ipv6calc whiptail bash-completion
+    sudo curl wget whois ipv6calc dialog bash-completion
     openntpd lsb-release gnupg rsync host dnsutils ethtool
     bind9-dnsutils dnstop net-tools irqbalance python3 bind9 bind9-utils
 )
@@ -105,9 +112,9 @@ PY
 pedir_asn() {
     local asn asn_dec
     while true; do
-        asn=$(whiptail --title "DNS Reverso :: ASN" \
+        asn=$(dialog --title "DNS Reverso :: ASN" \
             --inputbox "Digite o ASN (ex.: 267456):" 10 60 "${ASN:-}" \
-            3>&1 1>&2 2>&3) || { warn "Prompt de ASN cancelado"; exit 0; }
+            3>&1 1>&2 2>&3) || { warn "Prompt de ASN cancelado"; CANCELADO=1; return 0; }
 
         if [[ "$asn" =~ ^[0-9]+$ ]] && (( ${#asn} <= 10 )); then
             asn_dec=$((10#$asn))
@@ -117,7 +124,7 @@ pedir_asn() {
             fi
         fi
 
-        whiptail --title "ASN invalido" \
+        dialog --title "ASN invalido" \
             --msgbox "Use um numero entre 1 e 4294967295." 8 50 || true
     done
 }
@@ -125,31 +132,37 @@ pedir_asn() {
 pedir_dominio() {
     local dominio
     while true; do
-        dominio=$(whiptail --title "DNS Reverso :: Dominio" \
+        dominio=$(dialog --title "DNS Reverso :: Dominio" \
             --inputbox "Dominio para os PTRs (ex.: provedor.com.br):" 10 60 "${DOMINIO:-}" \
-            3>&1 1>&2 2>&3) || { warn "Prompt de dominio cancelado"; exit 0; }
+            3>&1 1>&2 2>&3) || { warn "Prompt de dominio cancelado"; CANCELADO=1; return 0; }
 
         if [[ -n "$dominio" && "$dominio" =~ ^[A-Za-z0-9.-]+$ ]]; then
             printf '%s' "${dominio%.}"
             return 0
         fi
 
-        whiptail --title "Dominio invalido" \
+        dialog --title "Dominio invalido" \
             --msgbox "Informe um dominio valido (ex.: provedor.com.br)." 8 50 || true
     done
 }
 
 pedir_bloco() {
-    local blocos
-    blocos=$(whiptail --title "DNS Reverso :: Bloco IPv4" \
+    local blocos padrao="${BLOCO:-4}"
+
+    case "$padrao" in
+        1|2|4|8|16|32) ;;
+        *) padrao=4 ;;
+    esac
+
+    blocos=$(dialog --title "DNS Reverso :: Bloco IPv4" \
         --radiolist "Quantas zonas /24 criar?" 18 64 6 \
-        "1"  "/24  - 1 zona"   OFF \
-        "2"  "/23  - 2 zonas"  OFF \
-        "4"  "/22  - 4 zonas"  ON  \
-        "8"  "/21  - 8 zonas"  OFF \
-        "16" "/20  - 16 zonas" OFF \
-        "32" "/19  - 32 zonas" OFF \
-        3>&1 1>&2 2>&3) || { warn "Prompt de bloco cancelado"; exit 0; }
+        "1"  "/24  - 1 zona"   "$([ "$padrao" = 1 ] && printf ON || printf OFF)" \
+        "2"  "/23  - 2 zonas"  "$([ "$padrao" = 2 ] && printf ON || printf OFF)" \
+        "4"  "/22  - 4 zonas"  "$([ "$padrao" = 4 ] && printf ON || printf OFF)" \
+        "8"  "/21  - 8 zonas"  "$([ "$padrao" = 8 ] && printf ON || printf OFF)" \
+        "16" "/20  - 16 zonas" "$([ "$padrao" = 16 ] && printf ON || printf OFF)" \
+        "32" "/19  - 32 zonas" "$([ "$padrao" = 32 ] && printf ON || printf OFF)" \
+        3>&1 1>&2 2>&3) || { warn "Prompt de bloco cancelado"; CANCELADO=1; return 0; }
 
     printf '%s' "$blocos"
 }
@@ -157,16 +170,16 @@ pedir_bloco() {
 pedir_ipv6() {
     local ipv6
     while true; do
-        ipv6=$(whiptail --title "DNS Reverso :: IPv6" \
+        ipv6=$(dialog --title "DNS Reverso :: IPv6" \
             --inputbox "Endereco IPv6 para a zona /32:" 10 68 "${IPV6:-}" \
-            3>&1 1>&2 2>&3) || { warn "Prompt de IPv6 cancelado"; exit 0; }
+            3>&1 1>&2 2>&3) || { warn "Prompt de IPv6 cancelado"; CANCELADO=1; return 0; }
 
         if [ -n "$ipv6" ] && validar_ipv6 "$ipv6"; then
             printf '%s' "$ipv6"
             return 0
         fi
 
-        whiptail --title "IPv6 invalido" \
+        dialog --title "IPv6 invalido" \
             --msgbox "Informe um endereco IPv6 valido." 8 50 || true
     done
 }
@@ -190,6 +203,37 @@ for pacote in "${PACOTES[@]}"; do
         fi
     fi
 done
+
+section "DNS REVERSO :: parametros"
+PRIMARY_IF="${PRIMARY_IF:-$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')}"
+if [ -z "$PRIMARY_IF" ]; then
+    PRIMARY_IF=$(ip -4 -o addr show 2>/dev/null | awk '$2 != "lo:" {gsub(":", "", $2); print $2; exit}')
+fi
+[ -n "$PRIMARY_IF" ] || die "Nao foi possivel detectar a interface principal (use PRIMARY_IF=...)"
+
+IPV4_LOCAL=$(ip -4 -o addr show dev "$PRIMARY_IF" | awk '/inet / {split($4, a, "/"); print a[1]; exit}')
+[ -n "$IPV4_LOCAL" ] || die "Nao foi possivel detectar IPv4 em $PRIMARY_IF"
+IPV6_LOCAL=$(ip -6 -o addr show dev "$PRIMARY_IF" scope global | awk '/inet6/ {split($4, a, "/"); print a[1]; exit}')
+
+info "Interface detectada: $PRIMARY_IF ($IPV4_LOCAL)"
+
+ASN=$(pedir_asn)
+DOMINIO=$(pedir_dominio)
+BLOCO=$(pedir_bloco)
+IPV6="${IPV6:-$IPV6_LOCAL}"
+IPV6=$(pedir_ipv6)
+
+if [ "$CANCELADO" -eq 1 ]; then
+    warn "Configuracao cancelada pelo usuario; nenhuma zona foi alterada"
+    exit 0
+fi
+
+read -r C_INI C_FIM PREFIXO CIDR <<< "$(calcular_bloco_ipv4 "$IPV4_LOCAL" "$BLOCO")"
+
+info "ASN     : AS$ASN"
+info "Dominio : $DOMINIO"
+info "IPv4    : $CIDR (prefixo /$PREFIXO, $BLOCO zonas /24: .$C_INI a .$C_FIM)"
+info "IPv6    : $IPV6 -> $(zona_ipv6 "$IPV6")"
 
 section "DNS REVERSO :: kernel"
 CONNTRACK_MAX="${CONNTRACK_MAX:-10000000}"
@@ -238,32 +282,6 @@ if systemctl enable --now openntpd > /dev/null 2>&1; then
 else
     warn "openntpd nao iniciou; verifique systemctl status openntpd"
 fi
-
-section "DNS REVERSO :: parametros"
-PRIMARY_IF="${PRIMARY_IF:-$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')}"
-if [ -z "$PRIMARY_IF" ]; then
-    PRIMARY_IF=$(ip -4 -o addr show 2>/dev/null | awk '$2 != "lo:" {gsub(":", "", $2); print $2; exit}')
-fi
-[ -n "$PRIMARY_IF" ] || die "Nao foi possivel detectar a interface principal (use PRIMARY_IF=...)"
-
-IPV4_LOCAL=$(ip -4 -o addr show dev "$PRIMARY_IF" | awk '/inet / {split($4, a, "/"); print a[1]; exit}')
-[ -n "$IPV4_LOCAL" ] || die "Nao foi possivel detectar IPv4 em $PRIMARY_IF"
-IPV6_LOCAL=$(ip -6 -o addr show dev "$PRIMARY_IF" scope global | awk '/inet6/ {split($4, a, "/"); print a[1]; exit}')
-
-info "Interface detectada: $PRIMARY_IF ($IPV4_LOCAL)"
-
-ASN=$(pedir_asn)
-DOMINIO=$(pedir_dominio)
-BLOCO=$(pedir_bloco)
-IPV6="${IPV6:-$IPV6_LOCAL}"
-IPV6=$(pedir_ipv6)
-
-read -r C_INI C_FIM PREFIXO CIDR <<< "$(calcular_bloco_ipv4 "$IPV4_LOCAL" "$BLOCO")"
-
-info "ASN     : AS$ASN"
-info "Dominio : $DOMINIO"
-info "IPv4    : $CIDR (prefixo /$PREFIXO, $BLOCO zonas /24: .$C_INI a .$C_FIM)"
-info "IPv6    : $IPV6 -> $(zona_ipv6 "$IPV6")"
 
 section "DNS REVERSO :: diretorios e backup"
 mkdir -p "$REV_DIR"

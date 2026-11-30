@@ -58,6 +58,7 @@ Implantar um servidor de produção vai além de instalar um SO. Este projeto au
 ✅ Customização do ambiente administrativo (vim, bash, aliases)
 ✅ Monitoramento com Zabbix + Grafana
 ✅ Infraestrutura DNS recursivo com Unbound + FRR (BGP)
+✅ Zonas de DNS reverso com BIND9 (blocos IPv4 alinhados + IPv6 /32)
 ✅ Servidor FTP com Pure-FTPd + MariaDB
 
 Fazer isso manualmente em dezenas de servidores não escala — **o Setup Server transforma isso em um fluxo repetível, de um comando.**
@@ -140,10 +141,10 @@ O orquestrador carrega (`source`) os módulos de `lib/` e os estágios numerados
                     ▼
           Provisionamento de Serviços
                     │
-        ┌───────────┬───────────┐
-        ▼           ▼           ▼
-   Monitoramento  DNS Recursivo    FTP
-   Zabbix+Graf   Unbound+FRR    Pure-FTPd
+        ┌───────────┬───────────┬───────────┐
+        ▼           ▼           ▼           ▼
+   Monitoramento  DNS Recursivo  DNS Reverso   FTP
+   Zabbix+Graf    Unbound+FRR    BIND9 zones  Pure-FTPd
                      │
                      ▼
           Servidor em Produção
@@ -192,7 +193,7 @@ Adiciona sua chave pública em `/root/.ssh/authorized_keys` com as permissões c
 |---|---|---|
 | 📊 Monitoramento | `scripts/services/monitoring.sh` | Zabbix (server + Agent 2) + Grafana |
 | 🌐 DNS Recursivo | `scripts/services/dns-recursivo.sh` | Unbound + FRR (BGP) |
-| 🔎 DNS Reverso | `scripts/services/dns-reverso.sh` | Zonas reversas BIND9 (blocos IPv4 CIDR + IPv6 /32) — standalone |
+| 🔎 DNS Reverso | `scripts/services/dns-reverso.sh` | Zonas reversas BIND9 (blocos IPv4 CIDR alinhados + IPv6 /32) |
 | 🗂️ FTP | `scripts/services/ftp.sh` | Pure-FTPd com backend MariaDB |
 
 Modular por design — basta adicionar um script standalone em `scripts/services/` e registrá-lo no menu do `setup_server.sh`.
@@ -206,7 +207,7 @@ SETUP :: Setup do servidor
 
   PREPARAR   Sources, upgrade, pacotes e ambiente
   SSH        Porta, chave e banners
-  SERVICOS   Zabbix, DNS e FTP
+  SERVICOS   Zabbix, DNS recursivo/reverso e FTP
   LIMPEZA    Remover temporários
   SAIR       Encerrar
 ```
@@ -216,10 +217,10 @@ Cada categoria abre um submenu com as opções granulares:
 ```text
 PREPARAR > SOURCES / UPDATE / PACOTES / BASHCOMP / VIM / BASHRC
 SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
-SERVICOS > MONITORAMENTO / DNS RECURSIVO / FTP
+SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / FTP
 ```
 
-O módulo de DNS reverso, por enquanto, é standalone: `bash scripts/services/dns-reverso.sh`.
+O `DNS REVERSO` usa os mesmos prompts de ASN, domínio, bloco e IPv6 do script standalone.
 
 Uma ferramenta, vários papéis de servidor:
 
@@ -256,6 +257,9 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 
 | Variável | Padrão | Usado por | Finalidade |
 |---|---|---|---|
+| `LOG_FILE` | `/var/log/setup.log` | Todos os módulos | Log principal do provisionamento |
+| `APT_LOG` | `/tmp/setup-apt.log` | Preparação | Saída temporária do APT |
+| `BACKUP_DIR` | `/root/setup_backup_<timestamp>` | Todos os módulos | Diretório de backup; o DNS reverso salva `named.conf.local.bak` aqui |
 | `SSH_PUB_KEY` | *(prompt interativo)* | Chave SSH | Chave pública adicionada em `/root/.ssh/authorized_keys` |
 | `SSH_PORT` | `29019` | Config. SSH | Valor padrão pré-preenchido no prompt da porta |
 | `DB_PASS` | *(obrigatório)* | Monitoramento / FTP | Senha do usuário de banco do serviço (`zabbix` / `pureftpd`) |
@@ -265,8 +269,12 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `FTP_BASE_DIR` | `/var/pure-ftpd` | FTP | Diretório base das contas FTP |
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Arquivo com a senha FTP gerada (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoramento / FTP | Use `1` **apenas em laboratório** para aceitar senhas padrão legadas |
-| `DISABLE_APPARMOR` | `0` | DNS | Use `1` para desativar AppArmor via GRUB (desativado por padrão) |
-| `ASN`, `DOMINIO`, `IPV6` | *(prompt interativo)* | DNS Reverso | Valores pré-preenchidos nos prompts (o bloco é escolhido no radiolist) |
+| `DISABLE_APPARMOR` | `0` | DNS Recursivo | Use `1` para desativar AppArmor via GRUB (desativado por padrão) |
+| `CLIENT_NET` | *(auto)* | DNS Recursivo | Rede de clientes em CIDR usada na ACL do Unbound |
+| `ASN` | *(prompt interativo)* | DNS Recursivo / Reverso | Número do AS; também prefixa os arquivos de zona (`AS<asn>-*`) |
+| `DOMINIO` | *(prompt interativo)* | DNS Reverso | Domínio usado nos PTRs e no SOA |
+| `BLOCO` | `4` | DNS Reverso | Opção padrão do radiolist de blocos IPv4 (1/2/4/8/16/32) |
+| `IPV6` | *(auto/prompt)* | DNS Reverso | Endereço IPv6 usado para derivar a única zona `/32` |
 | `PRIMARY_IF` | *(auto)* | DNS Reverso | Interface usada para detectar o IPv4/IPv6 local |
 | `REV_DIR` | `/var/cache/bind/rev` | DNS Reverso | Diretório dos arquivos de zona gerados |
 | `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverso | Arquivo de zonas locais, preservado entre marcadores |
@@ -281,7 +289,20 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 >
 > O serviço `dns-recursivo.sh` aceita `--reboot`, `--skip-bgp`, `--asn XXXXX` e `CLIENT_NET=CIDR` (rede de clientes; padrão: auto a partir da interface principal). O reboot automático agora é **opcional** e é cancelado se alguma etapa falhar.
 >
-> O serviço `dns-reverso.sh` pergunta ASN, domínio, bloco IPv4 (1/2/4/8/16/32) e uma zona IPv6 `/32`. Os blocos são alinhados para baixo no CIDR correto: a partir de `.243` com 4 zonas, gera `181.191.240.0/22` (`.240` a `.243`). Os arquivos de zona usam o prefixo `AS<asn>-`, o `named.conf.local` é preservado entre os marcadores `# >>> DNS REVERSO START/END` e o `named-checkzone` roda antes de reiniciar o BIND.
+> O serviço `dns-reverso.sh` está disponível em `SERVICOS > DNS REVERSO` e também de forma standalone. Ele pergunta **ASN**, **domínio**, **bloco IPv4** (1/2/4/8/16/32 zonas) e **um endereço IPv6** (usado para derivar uma zona `/32`). Os blocos são alinhados para baixo no CIDR correto: a partir de `.243` com 4 zonas, gera `181.191.240.0/22` (`.240` a `.243`). Os arquivos de zona usam o prefixo `AS<asn>-`, o `named.conf.local` é preservado entre os marcadores `# >>> DNS REVERSO START/END` e o `named-checkzone` roda antes de reiniciar o BIND.
+
+#### Mapeamento dos blocos de DNS reverso
+
+| IPv4 local | Zonas | CIDR | Zonas `/24` geradas |
+|---|---:|---|---|
+| `181.191.243.198` | 1 | `/24` | `.243` |
+| `181.191.243.198` | 2 | `/23` | `.242`–`.243` |
+| `181.191.243.198` | 4 | `/22` | `.240`–`.243` |
+| `181.191.243.198` | 8 | `/21` | `.240`–`.247` |
+| `181.191.243.198` | 16 | `/20` | `.240`–`.255` |
+| `181.191.243.198` | 32 | `/19` | `.224`–`.255` |
+
+Cancelar qualquer prompt aborta antes de aplicar sysctl/NTP ou alterar zonas.
 
 ---
 
@@ -303,7 +324,8 @@ cat /root/ftp_credenciais.txt
 |---|---|
 | Executar o setup completo | `./setup_server.sh` |
 | Instalar apenas um serviço | `bash scripts/services/monitoring.sh` |
-| Instalar zonas de DNS reverso | `bash scripts/services/dns-reverso.sh` |
+| Instalar zonas de DNS reverso | `bash scripts/services/dns-reverso.sh` (ou `SERVICOS > DNS REVERSO`) |
+| Pré-preencher os prompts do reverso | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
 | Acompanhar o último provisionamento | `tail -f /var/log/setup.log` |
 | Validar a configuração SSH manualmente | `sshd -t` |
 | Verificar se a porta SSH personalizada está ouvindo | `ss -tlnp \| grep ${SSH_PORT:-29019}` |
