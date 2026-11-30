@@ -349,6 +349,8 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 > ```
 >
 > O Krill serve HTTPS com certificado autoassinado (aviso no navegador) e exige o token admin na UI/API. O RTR (`3323`) e o HTTP do Routinator não têm autenticação — restrinja por firewall/IP de origem, ou mantenha o RTR em localhost (`RPKI_RTR_LISTEN=127.0.0.1:3323,[::1]:3323`). Se o Krill for atuar como parent/publication server para CAs remotas, defina `KRILL_SERVICE_URI` com o FQDN público (`https://...`).
+>
+> Passo a passo completo (instalação, verificação, firewall e problemas comuns): [`docs/RPKI-ACESSO.md`](docs/RPKI-ACESSO.md).
 
 #### Mapeamento dos blocos de DNS reverso
 
