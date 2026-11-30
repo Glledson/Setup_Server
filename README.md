@@ -240,6 +240,8 @@ One tool, many server roles:
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Glledson/Setup_Server/main/install.sh)"
 ```
 
+> The bootstrap installs `dialog` and uses it for its status/error screens. Without an interactive TTY (for example, piped input), it falls back to plain text. It clones the repository into `/root/Setup_Server` and removes it on exit.
+
 **🔧 Manual:**
 
 ```bash
@@ -257,29 +259,34 @@ Behavior can be adjusted through environment variables, without editing the scri
 
 | Variable | Default | Used by | Purpose |
 |---|---|---|---|
-| `LOG_FILE` | `/var/log/setup.log` | All modules | Main provisioning log |
+| `LOG_FILE` | `/var/log/setup.log` | All modules except `dns-recursivo.sh` | Main provisioning log; the recursive DNS module fixes `/var/log/setup_trixie_<timestamp>.log` |
 | `APT_LOG` | `/tmp/setup-apt.log` | Preparation | Temporary APT output |
-| `BACKUP_DIR` | `/root/setup_backup_<timestamp>` | All modules | Backup destination; reverse DNS saves `named.conf.local.bak` here |
+| `BACKUP_DIR` | `/root/setup_backup_<timestamp>` | All modules except `dns-recursivo.sh` | Backup destination; reverse DNS saves `named.conf.local.bak` here; recursive DNS fixes its own timestamped directory |
 | `SSH_PUB_KEY` | *(interactive prompt)* | SSH key | Public key added to `/root/.ssh/authorized_keys` |
 | `SSH_PORT` | `29019` | SSH config | Default value pre-filled in the port prompt |
 | `DB_PASS` | *(required)* | Monitoring / FTP | Password of the service DB user (`zabbix` / `pureftpd`) |
 | `DB_ROOT_PASS` | *(empty = socket auth)* | Monitoring / FTP | MariaDB root password, only when root does not use socket authentication |
+| `DB_NAME` | `pureftpd` | FTP | Name of the Pure-FTPd database |
+| `DB_USER` | `pureftpd` | FTP | Pure-FTPd database user |
 | `FTP_PASS` | *(generated)* | FTP | Password for seeded FTP accounts; generated and saved to `CRED_FILE` on first install when omitted |
-| `GRAFANA_VERSION` | `12.0.0` | Monitoring | Grafana `.deb` version |
+| `FTP_UID_GID` | `2001` | FTP | UID/GID used for `ftpuser` / `ftpgroup` |
 | `FTP_BASE_DIR` | `/var/pure-ftpd` | FTP | Base directory for FTP accounts |
-| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | File with the generated FTP password (chmod 600) |
+| `SSL_PATH` | `/etc/ssl/private` | FTP | Directory of the TLS certificate |
+| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | File with the generated FTP password, its SHA-512 hash and `DB_PASS` (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoring / FTP | Set to `1` **only in labs** to allow legacy default passwords |
 | `DISABLE_APPARMOR` | `0` | DNS Recursive | Set to `1` to disable AppArmor through GRUB (off by default) |
-| `CLIENT_NET` | *(auto)* | DNS Recursive | Client network in CIDR notation used by the Unbound ACL |
-| `ASN` | *(interactive prompt)* | DNS Recursive / Reverse | AS number; also the prefix of generated reverse-zone files (`AS<asn>-*`) |
+| `CLIENT_NET` | *(auto)* | DNS Recursive | Client network in CIDR notation; set as an environment variable, not a CLI flag |
+| `UNBOUND_MSG_CACHE` | `auto (RAM)` | DNS Recursive | Overrides Unbound `msg-cache-size` |
+| `UNBOUND_RRSET_CACHE` | `auto (RAM)` | DNS Recursive | Overrides Unbound `rrset-cache-size` |
+| `ASN` | *(interactive prompt)* | DNS Reverse; DNS Recursive | Reverse prompt/file prefix; recursive uses `--asn` or its own prompt |
 | `DOMINIO` | *(interactive prompt)* | DNS Reverse | Domain used in the PTR records and SOA |
 | `BLOCO` | `4` | DNS Reverse | Default option in the IPv4 block radiolist (1/2/4/8/16/32) |
 | `IPV6` | *(auto/interactive)* | DNS Reverse | IPv6 address used to derive the single `/32` reverse zone |
 | `PRIMARY_IF` | *(auto)* | DNS Reverse | Interface used to detect the local IPv4/IPv6 |
 | `REV_DIR` | `/var/cache/bind/rev` | DNS Reverse | Directory for the generated zone files |
 | `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverse | Local zones file, preserved between markers |
-| `CONNTRACK_MAX` | `10000000` | DNS Reverse | `nf_conntrack_max` value |
-| `CONNTRACK_BUCKETS` | `1592000` | DNS Reverse | `nf_conntrack` module `buckets` parameter |
+| `CONNTRACK_MAX` | `auto (recursive) / 10000000 (reverse)` | DNS Recursive / Reverse | `nf_conntrack_max` value |
+| `CONNTRACK_BUCKETS` | `auto (recursive) / 1592000 (reverse)` | DNS Recursive / Reverse | `nf_conntrack` module `buckets` parameter |
 
 > ⚠️ `DB_PASS` is mandatory for MariaDB-backed services. Legacy defaults (`ZABBIX-SETUP`, `FTP-SETUP`) are rejected unless `ALLOW_DEFAULT_PASSWORDS=1`.
 >
@@ -287,7 +294,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 >
 > FTP passwords are stored in MariaDB as SHA-512 crypt hashes (`MYSQLCrypt crypt`), never in cleartext. Re-running `monitoring.sh` preserves the Zabbix database and history; re-running `ftp.sh` never overwrites seeded account passwords.
 >
-> The `dns-recursivo.sh` service accepts `--reboot`, `--skip-bgp`, `--asn XXXXX` and `CLIENT_NET=CIDR` (client network; default: auto-detected from the primary interface). Automatic reboot is **opt-in** and is cancelled if any step fails.
+> The `dns-recursivo.sh` service accepts the flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. The client network is set through the environment variable `CLIENT_NET=CIDR` (default: auto-detected from the primary interface), not as a CLI flag. Automatic reboot is **opt-in** and is cancelled if any step fails.
 >
 > The `dns-reverso.sh` service is available both in `SERVICOS > DNS REVERSO` and standalone. It prompts for **ASN**, **domain**, **IPv4 block** (1/2/4/8/16/32 zones) and **one IPv6 address** (used to derive a `/32` zone). Blocks are aligned downward to the correct CIDR: from `.243` with 4 zones it creates `181.191.240.0/22` (`.240`–`.243`). Zone files are prefixed with `AS<asn>-`, `named.conf.local` is preserved between `# >>> DNS REVERSO START/END` markers, and `named-checkzone` runs before BIND is restarted.
 
@@ -323,7 +330,7 @@ cat /root/ftp_credenciais.txt
 | Task | Command |
 |---|---|
 | Run full interactive setup | `./setup_server.sh` |
-| Install only one service | `bash scripts/services/monitoring.sh` |
+| Install only one service | `DB_PASS='senha-forte' bash scripts/services/monitoring.sh` |
 | Install reverse DNS zones | `bash scripts/services/dns-reverso.sh` (or `SERVICOS > DNS REVERSO`) |
 | Pre-fill reverse DNS prompts | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
 | Check the last provisioning run | `tail -f /var/log/setup.log` |
@@ -341,6 +348,7 @@ cat /root/ftp_credenciais.txt
 | DNS provisioning log | `/var/log/setup_trixie_<timestamp>.log` |
 | Reverse zone files | `/var/cache/bind/rev/AS<asn>-*` |
 | Generated FTP credentials | `/root/ftp_credenciais.txt` (chmod 600) |
+| Monitoring credentials | `/root/monitoring_credenciais.txt` (chmod 600) |
 
 ---
 
@@ -361,7 +369,7 @@ Some service modules have extra dependencies — check the script under `scripts
 2. Test it locally: `bash scripts/services/<service>.sh`
 3. Register it in `setup_server.sh`:
    - add the entry to the `dialog --checklist` list
-   - map it in `instalar_servicos()`: `case "NAME") instalar_servico "$SCRIPT_DIR/scripts/services/<service>.sh" "NAME" ;;`
+   - map it in the service `case` inside `instalar_servicos()`: `case "NAME") instalar_servico "$SCRIPT_DIR/scripts/services/<service>.sh" "NAME" ;;` (`executar_selecionados()` handles the menu categories)
 4. Add the service to the [Service Catalog](#-service-catalog) with its purpose and any exposed ports.
 
 ---

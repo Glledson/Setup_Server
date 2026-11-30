@@ -4,7 +4,7 @@
 # Compatível com: Debian 13 "Trixie" (kernel 6.12 LTS, systemd 257, FRR 10.3)
 # Versão: 3.2
 # =============================================================================
-# USO: bash setup_trixie.sh [--reboot] [--skip-bgp] [--asn XXXXX]
+# USO: bash scripts/services/dns-recursivo.sh [--reboot] [--skip-bgp] [--asn XXXXX]
 # =============================================================================
 
 set -uo pipefail
@@ -115,7 +115,7 @@ parse_args() {
                 echo "  --reboot      Reinicia ao final (padrão: não reiniciar)"
                 echo "  --skip-bgp    Pula configuração BGP (equivalente a --asn 00000)"
                 echo "  --asn XXXXX   Define ASN sem prompt interativo (00000 = sem BGP)"
-                echo "  CLIENT_NET=CIDR  sobrescreve a rede de clientes (padrão: auto a partir da interface principal)"
+                echo "  (env) CLIENT_NET=CIDR redefine a rede de clientes (padrão: auto a partir da interface principal)"
                 exit 0
                 ;;
             *) warn "Argumento desconhecido: $1" ;;
@@ -216,17 +216,17 @@ except Exception:
     local msg_cache=$(( TOTAL_MEM_MB * 15 / 100 ))
     [ "$msg_cache" -lt 256 ] && msg_cache=256
     [ "$msg_cache" -gt 4096 ] && msg_cache=4096
-    UNBOUND_MSG_CACHE="${msg_cache}m"
+    UNBOUND_MSG_CACHE="${UNBOUND_MSG_CACHE:-${msg_cache}m}"
 
     local rrset_cache=$(( TOTAL_MEM_MB * 10 / 100 ))
     [ "$rrset_cache" -lt 128 ] && rrset_cache=128
     [ "$rrset_cache" -gt 2048 ] && rrset_cache=2048
-    UNBOUND_RRSET_CACHE="${rrset_cache}m"
+    UNBOUND_RRSET_CACHE="${UNBOUND_RRSET_CACHE:-${rrset_cache}m}"
 
-    CONNTRACK_MAX=$(( TOTAL_MEM_MB * 1024 / 2 ))
+    CONNTRACK_MAX="${CONNTRACK_MAX:-$(( TOTAL_MEM_MB * 1024 / 2 ))}"
     [ "$CONNTRACK_MAX" -lt 1048576 ] && CONNTRACK_MAX=1048576
     [ "$CONNTRACK_MAX" -gt 10485760 ] && CONNTRACK_MAX=10485760
-    CONNTRACK_BUCKETS=$(( CONNTRACK_MAX / 8 ))
+    CONNTRACK_BUCKETS="${CONNTRACK_BUCKETS:-$(( CONNTRACK_MAX / 8 ))}"
 
     CLIENT_NET="${CLIENT_NET:-}"
     if [ -z "$CLIENT_NET" ]; then
@@ -267,22 +267,22 @@ collect_asn() {
     fi
 
     while true; do
-        ASN=$(whiptail --title "Configuração BGP — ASN" \
+        ASN=$(dialog --title "Configuração BGP — ASN" \
             --inputbox \
             "Insira o ASN do servidor.\n\nUse '00000' para pular a configuração BGP." \
             10 60 3>&1 1>&2 2>&3) || die "Instalação cancelada pelo usuário."
 
         [[ -z "$ASN" ]] && {
-            whiptail --title "Aviso" --msgbox "Campo vazio. Tente novamente." 8 45
+            dialog --title "Aviso" --msgbox "Campo vazio. Tente novamente." 8 45
             continue
         }
 
         [[ "$ASN" =~ ^[0-9]+$ ]] || {
-            whiptail --title "Erro" --msgbox "Valor '$ASN' não é numérico." 8 45
+            dialog --title "Erro" --msgbox "Valor '$ASN' não é numérico." 8 45
             continue
         }
 
-        whiptail --title "Confirmar ASN" \
+        dialog --title "Confirmar ASN" \
             --yesno "ASN informado: $ASN\n\nConfirmar?" 10 50 && break
     done
 
@@ -291,8 +291,8 @@ collect_asn() {
 
 install_bootstrap() {
     section "DEPENDÊNCIAS INICIAIS"
-    step "Instalando whiptail, curl, wget, lsb-release..." \
-        apt-get install -y whiptail curl wget lsb-release python3 ca-certificates gnupg > /dev/null 2>&1
+    step "Instalando dialog, curl, wget, lsb-release..." \
+        apt-get install -y dialog curl wget lsb-release python3 ca-certificates gnupg > /dev/null 2>&1
 }
 
 # =============================================================================
@@ -304,7 +304,7 @@ configure_loopbacks() {
     backup_file "/etc/network/interfaces.d/loopback.conf"
 
     cat > /etc/network/interfaces.d/loopback.conf << EOF
-# Loopback aliases para serviço DNS — gerado por setup_trixie.sh v${VERSION}
+# Loopback aliases para serviço DNS — gerado por dns-recursivo.sh v${VERSION}
 auto lo:0
 iface lo:0 inet static
     address ${DNS_LO_IPV4_1}/32
@@ -359,10 +359,8 @@ https://deb.frrouting.org/frr ${codename} frr-stable' \
 configure_kernel() {
     section "PARÂMETROS DE KERNEL (SYSCTL)"
 
-    : "${CONNTRACK_BUCKETS:=524288}" "${CONNTRACK_MAX:=4194304}"
-
     cat > /etc/sysctl.d/99-isp-tuning.conf << SYSCTL
-# ISP Tuning — setup_trixie.sh
+# ISP Tuning — dns-recursivo.sh
 vm.swappiness=10
 vm.vfs_cache_pressure=50
 
@@ -406,7 +404,7 @@ configure_grub() {
 
     mkdir -p /etc/default/grub.d
     cat > /etc/default/grub.d/99-apparmor-off.cfg << 'GRUB'
-# Desativa AppArmor — setup_trixie.sh (DISABLE_APPARMOR=1)
+# Desativa AppArmor — dns-recursivo.sh (DISABLE_APPARMOR=1)
 GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT apparmor=0"
 GRUB
 
@@ -616,7 +614,7 @@ configure_resolv() {
     rm -f /etc/resolv.conf
 
     {
-        echo "# Gerenciado por setup_trixie.sh"
+        echo "# Gerenciado por dns-recursivo.sh"
         echo "nameserver 127.0.0.1"
         if $HAS_IPV6; then echo "nameserver ::1"; fi
         echo "options edns0 trust-ad"
@@ -676,7 +674,7 @@ ipv6 prefix-list IBGP-V6-OUT seq 999 deny any"
 
     cat > "$tmp_frr" << FRRCONF
 !
-! Gerado por setup_trixie.sh v${VERSION}
+! Gerado por dns-recursivo.sh v${VERSION}
 !
 router bgp ${ASN}
  bgp router-id ${ipv4_address}
