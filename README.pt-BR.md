@@ -287,9 +287,9 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `SSL_PATH` | `/etc/ssl/private` | FTP | Diretório do certificado TLS |
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Arquivo com a senha FTP gerada, o hash SHA-512 e `DB_PASS` (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoramento / FTP | Use `1` **apenas em laboratório** para aceitar senhas padrão legadas |
-| `RPKI_RTR_LISTEN` | `127.0.0.1:3323,[::1]:3323` | RPKI Validador | Endereços de escuta RTR (separados por vírgula) |
-| `RPKI_HTTP_LISTEN` | `127.0.0.1:8323,[::1]:8323` | RPKI Validador | Endereços HTTP de status/validade (mantenha em localhost) |
-| `RPKI_BIND_ALL` | `0` | RPKI Validador | `1` escuta RTR/HTTP em `0.0.0.0` (IPv4) em vez de localhost |
+| `RPKI_RTR_LISTEN` | `0.0.0.0:3323,[::1]:3323` | RPKI Validador | Endereços de escuta RTR (separados por vírgula) |
+| `RPKI_HTTP_LISTEN` | `0.0.0.0:8323,[::1]:8323` | RPKI Validador | Endereços HTTP de status/validade |
+| `RPKI_BIND_ALL` | `1` | RPKI Validador | `1` escuta RTR/HTTP em `0.0.0.0` (IPv4); `0` restringe a localhost |
 | `RPKI_LOG_LEVEL` | `INFO` | RPKI Validador | Nível de log do Routinator |
 | `RPKI_REFRESH` | `600` | RPKI Validador | Intervalo de atualização dos repositórios (segundos) |
 | `RPKI_FRR_ROV` | `ask` | RPKI Validador | `1`/`0`/`ask` — injeta o bloco RPKI/ROV no `frr.conf` |
@@ -304,7 +304,7 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `KRILL_CA_DIR` | `/root/rpki-ca` | RPKI CA | XMLs RFC 8183 e notas do fluxo |
 | `KRILL_CA_HANDLE` | *(prompt interativo)* | RPKI CA | Handle da CA usado pelo `krillc` |
 | `KRILL_PORT` | `3000` | RPKI CA | Porta HTTPS do Krill |
-| `KRILL_IP` | `127.0.0.1` | RPKI CA | Endereço(s) de escuta (separe por vírgula); `0.0.0.0` expõe a UI/API |
+| `KRILL_IP` | `0.0.0.0` | RPKI CA | Endereço(s) de escuta (separe por vírgula); `127.0.0.1` restringe a localhost |
 | `KRILL_SERVICE_URI` | `https://localhost:3000/` | RPKI CA | URI pública base (necessária ao atuar como parent/publication server); ao expor por IP e manter o padrão, é ajustada para `https://<ip>:3000/` |
 | `KRILL_CONF` | `/etc/krill.conf` | RPKI CA | Arquivo de configuração do Krill |
 | `KRILL_YES` | `0` | RPKI CA | `1` dispensa a confirmação (execução sem interação) |
@@ -332,21 +332,23 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 >
 > O serviço `dns-reverso.sh` está disponível em `SERVICOS > DNS REVERSO` e também de forma standalone. Ele pergunta **ASN**, **domínio**, **bloco IPv4** (1/2/4/8/16/32 zonas) e **um endereço IPv6** (usado para derivar uma zona `/32`). Os blocos são alinhados para baixo no CIDR correto: a partir de `.243` com 4 zonas, gera `181.191.240.0/22` (`.240` a `.243`). Os arquivos de zona usam o prefixo `AS<asn>-`, o `named.conf.local` é preservado entre os marcadores `# >>> DNS REVERSO START/END` e o `named-checkzone` roda antes de reiniciar o BIND.
 >
-> **Módulos RPKI.** O `RPKI VALIDADOR` instala o Routinator pelo repositório Debian da NLnet Labs e serve RTR em `127.0.0.1:3323`/`[::1]:3323`, com HTTP de status e validação em `127.0.0.1:8323`/`[::1]:8323`. Com `RPKI_FRR_ROV=ask` (padrão), ele pode inserir o cache `rpki` e o route-map `RPKI-ROV-IN` no `frr.conf` entre `# >>> RPKI ROV START` / `# <<< RPKI ROV END`; a aplicação desse route-map nos vizinhos BGP continua **manual**. Execute o módulo de DNS recursivo antes, para que o FRR e o `frr-rpki-rtrlib` existam (reexecuções do `dns-recursivo.sh` também preservam o bloco RPKI). O `RPKI CA` instala o Krill do mesmo repositório, escuta em `127.0.0.1:3000` por padrão, cria a CA com handle e grava `child-request.xml` e `publisher-request.xml` em `/root/rpki-ca/`. Enviar o Child Request ao NIC.br e importar as respostas de parent/repositório com `krillc parents add` e `krillc repo configure` é uma etapa operacional e **não** é automatizada.
+> **Módulos RPKI.** O `RPKI VALIDADOR` instala o Routinator pelo repositório Debian da NLnet Labs e serve RTR em `0.0.0.0:3323`/`[::1]:3323`, com HTTP de status e validação em `0.0.0.0:8323`/`[::1]:8323` — acessíveis pelo IP da interface. Com `RPKI_FRR_ROV=ask` (padrão), ele pode inserir o cache `rpki` e o route-map `RPKI-ROV-IN` no `frr.conf` entre `# >>> RPKI ROV START` / `# <<< RPKI ROV END`; a aplicação desse route-map nos vizinhos BGP continua **manual**. Execute o módulo de DNS recursivo antes, para que o FRR e o `frr-rpki-rtrlib` existam (reexecuções do `dns-recursivo.sh` também preservam o bloco RPKI). O `RPKI CA` instala o Krill do mesmo repositório, escuta em `0.0.0.0:3000` por padrão (`https://<ip-da-interface>:3000/`), cria a CA com handle e grava `child-request.xml` e `publisher-request.xml` em `/root/rpki-ca/`. Enviar o Child Request ao NIC.br e importar as respostas de parent/repositório com `krillc parents add` e `krillc repo configure` é uma etapa operacional e **não** é automatizada.
 >
-> **Expor os serviços.** Os dois módulos escutam em localhost por padrão. Para acessar de outra máquina use `RPKI_BIND_ALL=1` (RTR/HTTP do Routinator em `0.0.0.0`) e/ou `KRILL_IP=0.0.0.0` (UI/API do Krill), liberando no firewall apenas as portas necessárias:
+> **Acesso e restrição.** Os dois módulos já instalam acessíveis pelo IP do servidor; o diálogo pergunta se você quer **restringir** ao localhost (padrão: Não). Para restringir depois, use `RPKI_BIND_ALL=0` (Routinator) ou `KRILL_IP=127.0.0.1` (Krill). Libere no firewall apenas as portas necessárias:
 >
 > ```bash
-> RPKI_BIND_ALL=1 bash scripts/services/rpki-validador.sh
-> KRILL_IP=0.0.0.0 KRILL_CA_HANDLE=isp-ca bash scripts/services/rpki-ca.sh
+> # restringir ao localhost (opcional)
+> RPKI_BIND_ALL=0 bash scripts/services/rpki-validador.sh
+> KRILL_IP=127.0.0.1 bash scripts/services/rpki-ca.sh
+>
 > # depois, pelo IP da interface do servidor:
-> #   http://<ip-da-interface>:8323/status
+> #   http://<ip-da-interface>:8323/
 > #   https://<ip-da-interface>:3000/
 > # exemplo de regra de firewall (ajuste a origem)
 > nft add rule inet filter input ip saddr <origem> tcp dport { 8323, 3000 } accept
 > ```
 >
-> O Krill serve HTTPS com certificado autoassinado (aviso no navegador) e exige o token admin na UI/API. O RTR (`3323`) e o HTTP do Routinator não têm autenticação — prefira manter o RTR em localhost ou restringi-lo por IP de origem. Se o Krill for atuar como parent/publication server para CAs remotas, defina `KRILL_SERVICE_URI` com o FQDN público (`https://...`).
+> O Krill serve HTTPS com certificado autoassinado (aviso no navegador) e exige o token admin na UI/API. O RTR (`3323`) e o HTTP do Routinator não têm autenticação — restrinja por firewall/IP de origem, ou mantenha o RTR em localhost (`RPKI_RTR_LISTEN=127.0.0.1:3323,[::1]:3323`). Se o Krill for atuar como parent/publication server para CAs remotas, defina `KRILL_SERVICE_URI` com o FQDN público (`https://...`).
 
 #### Mapeamento dos blocos de DNS reverso
 

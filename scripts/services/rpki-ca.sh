@@ -5,10 +5,10 @@
 # Uso: bash scripts/services/rpki-ca.sh [--help]
 # Tambem disponivel no menu SERVICOS > RPKI CA do setup_server.sh.
 #
-# O modulo instala o Krill (repo NLnet Labs), escuta em 127.0.0.1:3000 por padrao
-# (KRILL_IP=0.0.0.0 expoe a UI/API na rede), usa socket Unix para o krillc, cria
-# uma CA com handle e gera os XMLs RFC 8183 (Child Request e Publisher Request)
-# em /root/rpki-ca/.
+# O modulo instala o Krill (repo NLnet Labs), escuta em 0.0.0.0:3000 por padrao
+# (KRILL_IP=127.0.0.1 restringe a localhost), usa socket Unix para o krillc,
+# cria uma CA com handle e gera os XMLs RFC 8183 (Child Request e Publisher
+# Request) em /root/rpki-ca/.
 #
 # O XML do parent NAO e automatizado: o operador envia o Child Request ao
 # NIC.br (ou outro parent) e importa a resposta com 'krillc parents add'.
@@ -20,7 +20,7 @@
 #   KRILL_CRED_FILE   resumo de credenciais (padrao: /root/krill_credenciais.txt)
 #   KRILL_CA_DIR      XMLs RFC 8183 (padrao: /root/rpki-ca)
 #   KRILL_CA_HANDLE   handle da CA (padrao: perguntar; sugestao: isp-ca)
-#   KRILL_IP          endereco(s) de escuta (padrao: 127.0.0.1; use 0.0.0.0 para expor)
+#   KRILL_IP          endereco(s) de escuta (padrao: 0.0.0.0; use 127.0.0.1 para localhost)
 #   KRILL_PORT        porta do Krill (padrao: 3000)
 #   KRILL_SERVICE_URI base URI publica (padrao: https://localhost:3000/)
 #   KRILL_USER        usuario do sistema (padrao: krill)
@@ -44,7 +44,8 @@ KRILL_LISTEN_EXPLICITO=0
 if [ -n "${KRILL_IP:-}" ]; then
     KRILL_LISTEN_EXPLICITO=1
 fi
-KRILL_IP="${KRILL_IP:-127.0.0.1}"
+# Padrao: acessivel pelo IP da interface. KRILL_IP=127.0.0.1 restringe.
+KRILL_IP="${KRILL_IP:-0.0.0.0}"
 KRILL_PORT="${KRILL_PORT:-3000}"
 KRILL_SERVICE_URI="${KRILL_SERVICE_URI:-https://localhost:3000/}"
 KRILL_USER="${KRILL_USER:-krill}"
@@ -80,7 +81,7 @@ Variaveis de ambiente:
   KRILL_CRED_FILE=$KRILL_CRED_FILE
   KRILL_CA_DIR=$KRILL_CA_DIR
   KRILL_CA_HANDLE=${KRILL_CA_HANDLE:-<perguntar>}
-  KRILL_IP=$KRILL_IP   (0.0.0.0 = acessivel pela rede)
+  KRILL_IP=$KRILL_IP   (padrao 0.0.0.0; 127.0.0.1 = somente localhost)
   KRILL_PORT=$KRILL_PORT
   KRILL_SERVICE_URI=$KRILL_SERVICE_URI
   KRILL_USER=$KRILL_USER
@@ -684,6 +685,11 @@ resumo() {
     info "Escuta    : $KRILL_IP:$KRILL_PORT"
     info "URL       : $(krill_url)"
     info "Socket    : $KRILL_SOCKET"
+    if krill_exposto; then
+        info "Acesso    : rede (0.0.0.0) — $(krill_url)"
+    else
+        info "Acesso    : somente localhost (KRILL_IP=127.0.0.1)"
+    fi
     info "CA handle : ${KRILL_CA_HANDLE:-<nao criada>}"
     info "Token     : $KRILL_TOKEN"
     info "Credenciais: $KRILL_CRED_FILE"
@@ -704,9 +710,9 @@ main() {
 
     if [ "$KRILL_LISTEN_EXPLICITO" -eq 0 ] && [ "${KRILL_YES:-0}" != "1" ] \
         && dialog_confirm "RPKI CA :: acesso" \
-            "Expor a UI/API do Krill na rede (https://0.0.0.0:$KRILL_PORT)?\n\nNao = somente localhost (recomendado).\nO certificado e autoassinado e a UI/API exigem o token admin." "nao"; then
-        KRILL_IP="0.0.0.0"
-        info "Krill sera exposto em 0.0.0.0 (IPv4)"
+            "Restringir a UI/API do Krill ao localhost (127.0.0.1)?\n\nNao = escuta em 0.0.0.0 e fica acessivel pelo IP do servidor (https).\nSim = somente localhost (mais restrito).\nO certificado e autoassinado e a UI/API exigem o token admin." "nao"; then
+        KRILL_IP="127.0.0.1"
+        info "Krill restrito ao localhost"
     fi
 
     section "RPKI CA :: parametros"
@@ -714,6 +720,11 @@ main() {
     info "Dados     : $KRILL_CACHE_DIR"
     info "Escuta    : $KRILL_IP:$KRILL_PORT"
     info "URL       : $(krill_url)"
+    if krill_exposto; then
+        info "Acesso    : rede (0.0.0.0) — $(krill_url)"
+    else
+        info "Acesso    : somente localhost (KRILL_IP=127.0.0.1)"
+    fi
     info "Token     : $KRILL_TOKEN"
     info "Handle    : ${KRILL_CA_HANDLE:-<perguntar>}"
 

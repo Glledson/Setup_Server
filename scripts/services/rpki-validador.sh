@@ -12,7 +12,7 @@
 # Variaveis opcionais (ambiente):
 #   RPKI_RTR_LISTEN  enderecos RTR separados por virgula (padrao: 127.0.0.1:3323,[::1]:3323)
 #   RPKI_HTTP_LISTEN enderecos HTTP separados por virgula (padrao: 127.0.0.1:8323,[::1]:8323)
-#   RPKI_BIND_ALL    1 = usa 0.0.0.0:3323/8323 por padrao (expoe na rede IPv4)
+#   RPKI_BIND_ALL    1 (padrao) = 0.0.0.0:3323/8323 (acessivel pelo IP); 0 = localhost
 #   RPKI_LOG_LEVEL   OFF|ERROR|WARN|INFO|DEBUG|TRACE (padrao: INFO)
 #   RPKI_REFRESH     intervalo de atualizacao do cache em segundos (padrao: 600)
 #   RPKI_FRR_ROV     1|0|ask — habilita ROV no FRR local (padrao: ask)
@@ -33,12 +33,15 @@ RPKI_LISTEN_EXPLICITO=0
 if [ -n "${RPKI_RTR_LISTEN:-}" ] || [ -n "${RPKI_HTTP_LISTEN:-}" ] || [ -n "${RPKI_BIND_ALL:-}" ]; then
     RPKI_LISTEN_EXPLICITO=1
 fi
-if [ "${RPKI_BIND_ALL:-0}" = "1" ]; then
-    RPKI_RTR_LISTEN="${RPKI_RTR_LISTEN:-0.0.0.0:3323,[::1]:3323}"
-    RPKI_HTTP_LISTEN="${RPKI_HTTP_LISTEN:-0.0.0.0:8323,[::1]:8323}"
-else
+# Padrao: acessivel pelo IP da interface (0.0.0.0). Use RPKI_BIND_ALL=0
+# para restringir a localhost.
+RPKI_BIND_ALL="${RPKI_BIND_ALL:-1}"
+if [ "$RPKI_BIND_ALL" = "0" ]; then
     RPKI_RTR_LISTEN="${RPKI_RTR_LISTEN:-127.0.0.1:3323,[::1]:3323}"
     RPKI_HTTP_LISTEN="${RPKI_HTTP_LISTEN:-127.0.0.1:8323,[::1]:8323}"
+else
+    RPKI_RTR_LISTEN="${RPKI_RTR_LISTEN:-0.0.0.0:3323,[::1]:3323}"
+    RPKI_HTTP_LISTEN="${RPKI_HTTP_LISTEN:-0.0.0.0:8323,[::1]:8323}"
 fi
 RPKI_LOG_LEVEL="${RPKI_LOG_LEVEL:-INFO}"
 RPKI_REFRESH="${RPKI_REFRESH:-600}"
@@ -75,7 +78,7 @@ Variaveis de ambiente:
   RPKI_LOG_LEVEL=$RPKI_LOG_LEVEL
   RPKI_REFRESH=$RPKI_REFRESH
   RPKI_FRR_ROV=$RPKI_FRR_ROV   (1|0|ask)
-  RPKI_BIND_ALL=${RPKI_BIND_ALL:-0}   (1 = escuta em 0.0.0.0)
+  RPKI_BIND_ALL=$RPKI_BIND_ALL   (1 = 0.0.0.0, 0 = localhost)
   RPKI_CONFIG=$RPKI_CONFIG
   RPKI_CACHE_DIR=$RPKI_CACHE_DIR
   RPKI_YES=${RPKI_YES:-0}   (1 = nao pedir confirmacao)
@@ -491,6 +494,11 @@ resumo() {
     info "Cache       : $RPKI_CACHE_DIR"
     info "RTR         : $RPKI_RTR_LISTEN"
     info "HTTP        : $RPKI_HTTP_LISTEN"
+    if [ -n "$({ binds_expostos "$RPKI_RTR_LISTEN"; binds_expostos "$RPKI_HTTP_LISTEN"; })" ]; then
+        info "Acesso      : rede (0.0.0.0) — http://$http_host:$http_port/"
+    else
+        info "Acesso      : somente localhost (RPKI_BIND_ALL=0)"
+    fi
     info "Log         : journalctl -u routinator -f"
     info "Status      : curl -s http://$http_host:$http_port/status"
     info "Validade    : curl -s 'http://$http_host:$http_port/validity?asn=267456&prefix=181.191.243.0/24'"
@@ -511,10 +519,10 @@ main() {
 
     if [ "$RPKI_LISTEN_EXPLICITO" -eq 0 ] && [ "${RPKI_YES:-0}" != "1" ] \
         && dialog_confirm "RPKI VALIDADOR :: acesso" \
-            "Expor o Routinator na rede (RTR 3323 / HTTP 8323 em 0.0.0.0)?\n\nNao = somente localhost (recomendado).\nAs portas continuam sujeitas ao firewall." "nao"; then
-        RPKI_RTR_LISTEN="0.0.0.0:3323,[::1]:3323"
-        RPKI_HTTP_LISTEN="0.0.0.0:8323,[::1]:8323"
-        info "Routinator sera exposto em 0.0.0.0 (IPv4)"
+            "Restringir o Routinator ao localhost (127.0.0.1)?\n\nNao = escuta em 0.0.0.0 e fica acessivel pelo IP do servidor.\nSim = somente localhost (mais restrito).\nAs portas continuam sujeitas ao firewall." "nao"; then
+        RPKI_RTR_LISTEN="127.0.0.1:3323,[::1]:3323"
+        RPKI_HTTP_LISTEN="127.0.0.1:8323,[::1]:8323"
+        info "Routinator restrito ao localhost"
     fi
 
     section "RPKI VALIDADOR :: parametros"
