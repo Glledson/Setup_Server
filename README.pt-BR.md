@@ -92,6 +92,7 @@ Setup_Server/
 │   │
 │   └── services/
 │       ├── dns-recursivo.sh
+│       ├── dns-reverso.sh
 │       ├── ftp.sh
 │       └── monitoring.sh
 │
@@ -191,6 +192,7 @@ Adiciona sua chave pública em `/root/.ssh/authorized_keys` com as permissões c
 |---|---|---|
 | 📊 Monitoramento | `scripts/services/monitoring.sh` | Zabbix (server + Agent 2) + Grafana |
 | 🌐 DNS Recursivo | `scripts/services/dns-recursivo.sh` | Unbound + FRR (BGP) |
+| 🔎 DNS Reverso | `scripts/services/dns-reverso.sh` | Zonas reversas BIND9 (blocos IPv4 CIDR + IPv6 /32) — standalone |
 | 🗂️ FTP | `scripts/services/ftp.sh` | Pure-FTPd com backend MariaDB |
 
 Modular por design — basta adicionar um script standalone em `scripts/services/` e registrá-lo no menu do `setup_server.sh`.
@@ -217,11 +219,13 @@ SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
 SERVICOS > MONITORAMENTO / DNS RECURSIVO / FTP
 ```
 
+O módulo de DNS reverso, por enquanto, é standalone: `bash scripts/services/dns-reverso.sh`.
+
 Uma ferramenta, vários papéis de servidor:
 
 ```text
-🌐 Servidor DNS       📊 Servidor de Monitoramento   🗂️ Servidor FTP
-└── DNS Recursivo     └── Zabbix + Grafana          └── Pure-FTPd + MariaDB
+🌐 Servidor DNS       🔎 DNS Reverso          📊 Servidor de Monitoramento   🗂️ Servidor FTP
+└── DNS Recursivo     └── Zonas BIND9        └── Zabbix + Grafana          └── Pure-FTPd + MariaDB
     (Unbound + FRR)
 ```
 
@@ -262,6 +266,12 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Arquivo com a senha FTP gerada (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoramento / FTP | Use `1` **apenas em laboratório** para aceitar senhas padrão legadas |
 | `DISABLE_APPARMOR` | `0` | DNS | Use `1` para desativar AppArmor via GRUB (desativado por padrão) |
+| `ASN`, `DOMINIO`, `IPV6` | *(prompt interativo)* | DNS Reverso | Valores pré-preenchidos nos prompts (o bloco é escolhido no radiolist) |
+| `PRIMARY_IF` | *(auto)* | DNS Reverso | Interface usada para detectar o IPv4/IPv6 local |
+| `REV_DIR` | `/var/cache/bind/rev` | DNS Reverso | Diretório dos arquivos de zona gerados |
+| `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverso | Arquivo de zonas locais, preservado entre marcadores |
+| `CONNTRACK_MAX` | `10000000` | DNS Reverso | Valor de `nf_conntrack_max` |
+| `CONNTRACK_BUCKETS` | `1592000` | DNS Reverso | Parâmetro `buckets` do módulo `nf_conntrack` |
 
 > ⚠️ `DB_PASS` é obrigatório nos serviços que usam MariaDB. Os valores legados (`ZABBIX-SETUP`, `FTP-SETUP`) são rejeitados, salvo com `ALLOW_DEFAULT_PASSWORDS=1`.
 >
@@ -270,6 +280,8 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 > As senhas FTP são armazenadas no MariaDB como hash SHA-512 crypt (`MYSQLCrypt crypt`), nunca em texto claro. Reexecutar `monitoring.sh` preserva o banco e o histórico do Zabbix; reexecutar `ftp.sh` nunca sobrescreve as senhas das contas semeadas.
 >
 > O serviço `dns-recursivo.sh` aceita `--reboot`, `--skip-bgp`, `--asn XXXXX` e `CLIENT_NET=CIDR` (rede de clientes; padrão: auto a partir da interface principal). O reboot automático agora é **opcional** e é cancelado se alguma etapa falhar.
+>
+> O serviço `dns-reverso.sh` pergunta ASN, domínio, bloco IPv4 (1/2/4/8/16/32) e uma zona IPv6 `/32`. Os blocos são alinhados para baixo no CIDR correto: a partir de `.243` com 4 zonas, gera `181.191.240.0/22` (`.240` a `.243`). Os arquivos de zona usam o prefixo `AS<asn>-`, o `named.conf.local` é preservado entre os marcadores `# >>> DNS REVERSO START/END` e o `named-checkzone` roda antes de reiniciar o BIND.
 
 ---
 
@@ -291,6 +303,7 @@ cat /root/ftp_credenciais.txt
 |---|---|
 | Executar o setup completo | `./setup_server.sh` |
 | Instalar apenas um serviço | `bash scripts/services/monitoring.sh` |
+| Instalar zonas de DNS reverso | `bash scripts/services/dns-reverso.sh` |
 | Acompanhar o último provisionamento | `tail -f /var/log/setup.log` |
 | Validar a configuração SSH manualmente | `sshd -t` |
 | Verificar se a porta SSH personalizada está ouvindo | `ss -tlnp \| grep ${SSH_PORT:-29019}` |
@@ -304,6 +317,7 @@ cat /root/ftp_credenciais.txt
 | Log principal do provisionamento | `/var/log/setup.log` |
 | Log temporário do APT | `/tmp/setup-apt.log` |
 | Log do provisionamento DNS | `/var/log/setup_trixie_<timestamp>.log` |
+| Arquivos de zona reversa | `/var/cache/bind/rev/AS<asn>-*` |
 | Credenciais FTP geradas | `/root/ftp_credenciais.txt` (chmod 600) |
 
 ---

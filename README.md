@@ -92,6 +92,7 @@ Setup_Server/
 │   │
 │   └── services/
 │       ├── dns-recursivo.sh
+│       ├── dns-reverso.sh
 │       ├── ftp.sh
 │       └── monitoring.sh
 │
@@ -191,6 +192,7 @@ Adds your public key to `/root/.ssh/authorized_keys` with correct permissions. T
 |---|---|---|
 | 📊 Monitoring | `scripts/services/monitoring.sh` | Zabbix (server + Agent 2) + Grafana |
 | 🌐 DNS Recursive | `scripts/services/dns-recursivo.sh` | Unbound + FRR (BGP) |
+| 🔎 DNS Reverse | `scripts/services/dns-reverso.sh` | BIND9 reverse zones (IPv4 CIDR blocks + IPv6 /32) — standalone |
 | 🗂️ FTP | `scripts/services/ftp.sh` | Pure-FTPd with MariaDB backend |
 
 Modular by design — drop a new standalone script into `scripts/services/` and register it in the service menu of `setup_server.sh`.
@@ -217,11 +219,13 @@ SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
 SERVICOS > MONITORAMENTO / DNS RECURSIVO / FTP
 ```
 
+The reverse-DNS module is currently standalone: `bash scripts/services/dns-reverso.sh`.
+
 One tool, many server roles:
 
 ```text
-🌐 DNS Server        📊 Monitoring Server       🗂️ FTP Server
-└── DNS Recursive    └── Zabbix + Grafana      └── Pure-FTPd + MariaDB
+🌐 DNS Server        🔎 Reverse DNS         📊 Monitoring Server   🗂️ FTP Server
+└── DNS Recursive    └── BIND9 zones       └── Zabbix + Grafana   └── Pure-FTPd + MariaDB
     (Unbound + FRR)
 ```
 
@@ -262,6 +266,12 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | File with the generated FTP password (chmod 600) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoring / FTP | Set to `1` **only in labs** to allow legacy default passwords |
 | `DISABLE_APPARMOR` | `0` | DNS | Set to `1` to disable AppArmor through GRUB (off by default) |
+| `ASN`, `DOMINIO`, `IPV6` | *(interactive prompt)* | DNS Reverso | Pre-filled values for the reverse-DNS prompts (block is chosen in a radiolist) |
+| `PRIMARY_IF` | *(auto)* | DNS Reverso | Interface used to detect the local IPv4/IPv6 |
+| `REV_DIR` | `/var/cache/bind/rev` | DNS Reverso | Directory for the generated zone files |
+| `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverso | Local zones file, preserved between markers |
+| `CONNTRACK_MAX` | `10000000` | DNS Reverso | `nf_conntrack_max` value |
+| `CONNTRACK_BUCKETS` | `1592000` | DNS Reverso | `nf_conntrack` module `buckets` parameter |
 
 > ⚠️ `DB_PASS` is mandatory for MariaDB-backed services. Legacy defaults (`ZABBIX-SETUP`, `FTP-SETUP`) are rejected unless `ALLOW_DEFAULT_PASSWORDS=1`.
 >
@@ -270,6 +280,8 @@ Behavior can be adjusted through environment variables, without editing the scri
 > FTP passwords are stored in MariaDB as SHA-512 crypt hashes (`MYSQLCrypt crypt`), never in cleartext. Re-running `monitoring.sh` preserves the Zabbix database and history; re-running `ftp.sh` never overwrites seeded account passwords.
 >
 > The `dns-recursivo.sh` service accepts `--reboot`, `--skip-bgp`, `--asn XXXXX` and `CLIENT_NET=CIDR` (client network; default: auto-detected from the primary interface). Automatic reboot is **opt-in** and is cancelled if any step fails.
+>
+> The `dns-reverso.sh` service prompts for ASN, domain, IPv4 block (1/2/4/8/16/32) and one IPv6 `/32` zone. Blocks are aligned downward to the correct CIDR: from `.243` with 4 zones it creates `181.191.240.0/22` (`.240`–`.243`). Zone files are prefixed with `AS<asn>-`, `named.conf.local` is preserved between `# >>> DNS REVERSO START/END` markers, and `named-checkzone` runs before BIND is restarted.
 
 ---
 
@@ -291,6 +303,7 @@ cat /root/ftp_credenciais.txt
 |---|---|
 | Run full interactive setup | `./setup_server.sh` |
 | Install only one service | `bash scripts/services/monitoring.sh` |
+| Install reverse DNS zones | `bash scripts/services/dns-reverso.sh` |
 | Check the last provisioning run | `tail -f /var/log/setup.log` |
 | Validate SSH config manually | `sshd -t` |
 | Check the custom SSH port is listening | `ss -tlnp \| grep ${SSH_PORT:-29019}` |
@@ -304,6 +317,7 @@ cat /root/ftp_credenciais.txt
 | Main provisioning log | `/var/log/setup.log` |
 | Temporary APT log | `/tmp/setup-apt.log` |
 | DNS provisioning log | `/var/log/setup_trixie_<timestamp>.log` |
+| Reverse zone files | `/var/cache/bind/rev/AS<asn>-*` |
 | Generated FTP credentials | `/root/ftp_credenciais.txt` (chmod 600) |
 
 ---
