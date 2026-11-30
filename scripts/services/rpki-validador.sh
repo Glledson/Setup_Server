@@ -12,6 +12,7 @@
 # Variaveis opcionais (ambiente):
 #   RPKI_RTR_LISTEN  enderecos RTR separados por virgula (padrao: 127.0.0.1:3323,[::1]:3323)
 #   RPKI_HTTP_LISTEN enderecos HTTP separados por virgula (padrao: 127.0.0.1:8323,[::1]:8323)
+#   RPKI_BIND_ALL    1 = usa 0.0.0.0:3323/8323 por padrao (expoe na rede IPv4)
 #   RPKI_LOG_LEVEL   OFF|ERROR|WARN|INFO|DEBUG|TRACE (padrao: INFO)
 #   RPKI_REFRESH     intervalo de atualizacao do cache em segundos (padrao: 600)
 #   RPKI_FRR_ROV     1|0|ask — habilita ROV no FRR local (padrao: ask)
@@ -28,8 +29,17 @@ source "$SCRIPT_DIR/lib/common.sh"
 
 RPKI_CONFIG="${RPKI_CONFIG:-/etc/routinator/routinator.conf}"
 RPKI_CACHE_DIR="${RPKI_CACHE_DIR:-/var/lib/routinator/rpki-cache}"
-RPKI_RTR_LISTEN="${RPKI_RTR_LISTEN:-127.0.0.1:3323,[::1]:3323}"
-RPKI_HTTP_LISTEN="${RPKI_HTTP_LISTEN:-127.0.0.1:8323,[::1]:8323}"
+RPKI_LISTEN_EXPLICITO=0
+if [ -n "${RPKI_RTR_LISTEN:-}" ] || [ -n "${RPKI_HTTP_LISTEN:-}" ] || [ -n "${RPKI_BIND_ALL:-}" ]; then
+    RPKI_LISTEN_EXPLICITO=1
+fi
+if [ "${RPKI_BIND_ALL:-0}" = "1" ]; then
+    RPKI_RTR_LISTEN="${RPKI_RTR_LISTEN:-0.0.0.0:3323,[::1]:3323}"
+    RPKI_HTTP_LISTEN="${RPKI_HTTP_LISTEN:-0.0.0.0:8323,[::1]:8323}"
+else
+    RPKI_RTR_LISTEN="${RPKI_RTR_LISTEN:-127.0.0.1:3323,[::1]:3323}"
+    RPKI_HTTP_LISTEN="${RPKI_HTTP_LISTEN:-127.0.0.1:8323,[::1]:8323}"
+fi
 RPKI_LOG_LEVEL="${RPKI_LOG_LEVEL:-INFO}"
 RPKI_REFRESH="${RPKI_REFRESH:-600}"
 RPKI_FRR_ROV="${RPKI_FRR_ROV:-ask}"
@@ -65,6 +75,7 @@ Variaveis de ambiente:
   RPKI_LOG_LEVEL=$RPKI_LOG_LEVEL
   RPKI_REFRESH=$RPKI_REFRESH
   RPKI_FRR_ROV=$RPKI_FRR_ROV   (1|0|ask)
+  RPKI_BIND_ALL=${RPKI_BIND_ALL:-0}   (1 = escuta em 0.0.0.0)
   RPKI_CONFIG=$RPKI_CONFIG
   RPKI_CACHE_DIR=$RPKI_CACHE_DIR
   RPKI_YES=${RPKI_YES:-0}   (1 = nao pedir confirmacao)
@@ -168,6 +179,34 @@ primeiro_host_port() {
     printf '%s %s' "$host" "$porta"
 }
 
+# Lista, um por linha, os binds que nao sao loopback.
+binds_expostos() {
+    local lista="$1" item host
+    while IFS= read -r item; do
+        [ -z "$item" ] && continue
+        host="${item%:*}"
+        host="${host#[}"
+        host="${host%]}"
+        case "$host" in
+            127.*|::1) continue ;;
+            *) printf '%s\n' "$item" ;;
+        esac
+    done <<< "$(printf '%s' "$lista" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+}
+
+avisar_exposicao() {
+    local expostos item
+    expostos=$({ binds_expostos "$RPKI_RTR_LISTEN"; binds_expostos "$RPKI_HTTP_LISTEN"; } | sort -u)
+
+    [ -n "$expostos" ] || return 0
+
+    warn "Routinator escutando fora do loopback:"
+    while IFS= read -r item; do
+        [ -n "$item" ] && printf '    %s%s%s\n' "$CYAN" "$item" "$RESET"
+    done <<< "$expostos"
+    warn "RTR/HTTP nao usam autenticacao — libere no firewall somente o necessario"
+}
+
 # -----------------------------------------------------------------------------
 # Etapas
 # -----------------------------------------------------------------------------
@@ -245,11 +284,11 @@ escrever_config() {
 #
 # RPKI relying party (Routinator).
 #   RTR  : $RPKI_RTR_LISTEN  (consumido por bgpd/FRR)
-#   HTTP : $RPKI_HTTP_LISTEN  (status e validacoes; somente localhost)
+#   HTTP : $RPKI_HTTP_LISTEN  (status e validacoes)
 #   Cache: $RPKI_CACHE_DIR
 #
-# Para expor o RTR em outra interface, troque rtr-listen e restrinja
-# o acesso por firewall. O HTTP deve permanecer em localhost.
+# Para expor em outra interface, ajuste rtr-listen/http-listen e restrinja
+# o acesso por firewall. RPKI_BIND_ALL=1 usa 0.0.0.0 (IPv4) por padrao.
 
 repository-dir = "$RPKI_CACHE_DIR"
 rtr-listen = $rtr
@@ -264,6 +303,7 @@ EOF
 
     chmod 0644 "$RPKI_CONFIG"
     ok "configuracao escrita em $RPKI_CONFIG"
+    avisar_exposicao
 }
 
 habilitar_servico() {
@@ -429,18 +469,26 @@ EOF
 resumo() {
     section "RPKI VALIDADOR :: resumo"
 
+    local rtr_host rtr_port http_host http_port
+    read -r rtr_host rtr_port <<< "$(primeiro_host_port "$RPKI_RTR_LISTEN")"
+    read -r http_host http_port <<< "$(primeiro_host_port "$RPKI_HTTP_LISTEN")"
+    case "$http_host" in
+        0.0.0.0|::) http_host=$(hostname -I 2>/dev/null | awk '{print $1}') ;;
+    esac
+    http_host="${http_host:-127.0.0.1}"
+
     info "Servico     : routinator ($(systemctl is-active routinator 2>/dev/null || echo inativo))"
     info "Config      : $RPKI_CONFIG"
     info "Cache       : $RPKI_CACHE_DIR"
     info "RTR         : $RPKI_RTR_LISTEN"
     info "HTTP        : $RPKI_HTTP_LISTEN"
     info "Log         : journalctl -u routinator -f"
-    info "Status      : curl -s http://$(primeiro_host_port "$RPKI_HTTP_LISTEN" | cut -d' ' -f1):$(primeiro_host_port "$RPKI_HTTP_LISTEN" | cut -d' ' -f2)/status"
-    info "Validade    : curl -s 'http://$(primeiro_host_port "$RPKI_HTTP_LISTEN" | cut -d' ' -f1):$(primeiro_host_port "$RPKI_HTTP_LISTEN" | cut -d' ' -f2)/validity?asn=267456&prefix=181.191.243.0/24'"
+    info "Status      : curl -s http://$http_host:$http_port/status"
+    info "Validade    : curl -s 'http://$http_host:$http_port/validity?asn=267456&prefix=181.191.243.0/24'"
     info "Saida usada : 443/tcp (HTTPS/RRDP) e 873/tcp (rsync)"
 
     dialog_msg "RPKI VALIDADOR :: concluido" \
-"Routinator instalado e ativo.\n\nRTR: $RPKI_RTR_LISTEN\nHTTP: $RPKI_HTTP_LISTEN\nConfig: $RPKI_CONFIG\n\nValide a origem das rotas com o FRR (bloco RPKI/ROV) ou no roteador de borda."
+"Routinator instalado e ativo.\n\nRTR: $RPKI_RTR_LISTEN\nHTTP: $RPKI_HTTP_LISTEN\nStatus: http://$http_host:$http_port/status\nConfig: $RPKI_CONFIG\n\nValide a origem das rotas com o FRR (bloco RPKI/ROV) ou no roteador de borda."
 }
 
 # -----------------------------------------------------------------------------
@@ -452,19 +500,23 @@ main() {
     check_root
     mkdir -p "$BACKUP_DIR"
 
-    local rtr_host rtr_port http_host http_port
-    read -r rtr_host rtr_port <<< "$(primeiro_host_port "$RPKI_RTR_LISTEN")"
-    read -r http_host http_port <<< "$(primeiro_host_port "$RPKI_HTTP_LISTEN")"
+    if [ "$RPKI_LISTEN_EXPLICITO" -eq 0 ] && [ "${RPKI_YES:-0}" != "1" ] \
+        && dialog_confirm "RPKI VALIDADOR :: acesso" \
+            "Expor o Routinator na rede (RTR 3323 / HTTP 8323 em 0.0.0.0)?\n\nNao = somente localhost (recomendado).\nAs portas continuam sujeitas ao firewall." "nao"; then
+        RPKI_RTR_LISTEN="0.0.0.0:3323,[::1]:3323"
+        RPKI_HTTP_LISTEN="0.0.0.0:8323,[::1]:8323"
+        info "Routinator sera exposto em 0.0.0.0 (IPv4)"
+    fi
 
     section "RPKI VALIDADOR :: parametros"
-    info "RTR   : $rtr_host:$rtr_port"
-    info "HTTP  : $http_host:$http_port"
+    info "RTR   : $RPKI_RTR_LISTEN"
+    info "HTTP  : $RPKI_HTTP_LISTEN"
     info "Cache : $RPKI_CACHE_DIR"
     info "Log   : $RPKI_LOG_LEVEL / refresh ${RPKI_REFRESH}s"
 
     if [ "${RPKI_YES:-0}" != "1" ]; then
         if ! dialog_confirm "RPKI VALIDADOR :: confirmar" \
-            "Instalar o Routinator com estes parametros?\n\nRTR : $rtr_host:$rtr_port\nHTTP: $http_host:$http_port" "sim"; then
+            "Instalar o Routinator com estes parametros?\n\nRTR : $RPKI_RTR_LISTEN\nHTTP: $RPKI_HTTP_LISTEN" "sim"; then
             info "Instalacao cancelada — nada foi alterado."
             info "Para instalar sem confirmacao: RPKI_YES=1 bash $0"
             exit 0

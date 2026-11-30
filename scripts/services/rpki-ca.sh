@@ -5,9 +5,10 @@
 # Uso: bash scripts/services/rpki-ca.sh [--help]
 # Tambem disponivel no menu SERVICOS > RPKI CA do setup_server.sh.
 #
-# O modulo instala o Krill (repo NLnet Labs), escuta apenas em 127.0.0.1:3000,
-# usa socket Unix para o krillc, cria uma CA com handle e gera os XMLs RFC 8183
-# (Child Request e Publisher Request) em /root/rpki-ca/.
+# O modulo instala o Krill (repo NLnet Labs), escuta em 127.0.0.1:3000 por padrao
+# (KRILL_IP=0.0.0.0 expoe a UI/API na rede), usa socket Unix para o krillc, cria
+# uma CA com handle e gera os XMLs RFC 8183 (Child Request e Publisher Request)
+# em /root/rpki-ca/.
 #
 # O XML do parent NAO e automatizado: o operador envia o Child Request ao
 # NIC.br (ou outro parent) e importa a resposta com 'krillc parents add'.
@@ -19,6 +20,7 @@
 #   KRILL_CRED_FILE   resumo de credenciais (padrao: /root/krill_credenciais.txt)
 #   KRILL_CA_DIR      XMLs RFC 8183 (padrao: /root/rpki-ca)
 #   KRILL_CA_HANDLE   handle da CA (padrao: perguntar; sugestao: isp-ca)
+#   KRILL_IP          endereco(s) de escuta (padrao: 127.0.0.1; use 0.0.0.0 para expor)
 #   KRILL_PORT        porta do Krill (padrao: 3000)
 #   KRILL_SERVICE_URI base URI publica (padrao: https://localhost:3000/)
 #   KRILL_USER        usuario do sistema (padrao: krill)
@@ -38,6 +40,11 @@ KRILL_TOKEN="${KRILL_TOKEN:-/root/krill_token.txt}"
 KRILL_CRED_FILE="${KRILL_CRED_FILE:-/root/krill_credenciais.txt}"
 KRILL_CA_DIR="${KRILL_CA_DIR:-/root/rpki-ca}"
 KRILL_CA_HANDLE="${KRILL_CA_HANDLE:-}"
+KRILL_LISTEN_EXPLICITO=0
+if [ -n "${KRILL_IP:-}" ]; then
+    KRILL_LISTEN_EXPLICITO=1
+fi
+KRILL_IP="${KRILL_IP:-127.0.0.1}"
 KRILL_PORT="${KRILL_PORT:-3000}"
 KRILL_SERVICE_URI="${KRILL_SERVICE_URI:-https://localhost:3000/}"
 KRILL_USER="${KRILL_USER:-krill}"
@@ -73,6 +80,7 @@ Variaveis de ambiente:
   KRILL_CRED_FILE=$KRILL_CRED_FILE
   KRILL_CA_DIR=$KRILL_CA_DIR
   KRILL_CA_HANDLE=${KRILL_CA_HANDLE:-<perguntar>}
+  KRILL_IP=$KRILL_IP   (0.0.0.0 = acessivel pela rede)
   KRILL_PORT=$KRILL_PORT
   KRILL_SERVICE_URI=$KRILL_SERVICE_URI
   KRILL_USER=$KRILL_USER
@@ -300,11 +308,84 @@ definir_token() {
     ok "token salvo em $KRILL_TOKEN"
 }
 
+# -----------------------------------------------------------------------------
+# Enderecos de escuta (KRILL_IP aceita lista separada por virgula)
+# -----------------------------------------------------------------------------
+
+krill_ips() {
+    printf '%s' "$KRILL_IP" \
+        | tr ',' '\n' \
+        | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' \
+        | grep -v '^$' || true
+}
+
+# Monta o valor TOML de "ip": string para um endereco, array para varios.
+krill_ip_toml() {
+    local item saida="" total=0
+    while IFS= read -r item; do
+        [ -z "$item" ] && continue
+        case "$item" in
+            *[!0-9A-Fa-f:.]*)
+                error "KRILL_IP invalido: '$item'"
+                return 1
+                ;;
+        esac
+        total=$(( total + 1 ))
+        if [ -z "$saida" ]; then
+            saida="\"$item\""
+        else
+            saida="$saida, \"$item\""
+        fi
+    done <<< "$(krill_ips)"
+
+    # Bind duplo-stack em 0.0.0.0 + :: costuma falhar com EADDRINUSE.
+    if krill_ips | grep -qxF '0.0.0.0' && krill_ips | grep -qxF '::'; then
+        error "KRILL_IP: use '0.0.0.0' (IPv4) ou '::' (IPv6), nao os dois"
+        return 1
+    fi
+
+    if [ "$total" -eq 0 ]; then
+        error "KRILL_IP vazio"
+        return 1
+    fi
+
+    if [ "$total" -eq 1 ]; then
+        printf '%s' "$saida"
+    else
+        printf '[%s]' "$saida"
+    fi
+}
+
+# Qualquer bind fora do loopback expoe a UI/API na rede.
+krill_exposto() {
+    local ip
+    while IFS= read -r ip; do
+        case "$ip" in
+            127.*|::1) continue ;;
+            *) return 0 ;;
+        esac
+    done <<< "$(krill_ips)"
+    return 1
+}
+
+# URL para o operador: troca 0.0.0.0/:: pelo primeiro IP da maquina.
+krill_url() {
+    local ip
+    ip=$(krill_ips | head -n1)
+    case "$ip" in
+        0.0.0.0|::) ip=$(hostname -I 2>/dev/null | awk '{print $1}') ;;
+    esac
+    printf 'https://%s:%s/' "${ip:-127.0.0.1}" "$KRILL_PORT"
+}
+
 configurar_krill() {
     section "RPKI CA :: configuracao do Krill"
 
-    local nivel
+    local nivel ip_toml
     nivel=$(normalizar_nivel_log "$KRILL_LOG_LEVEL")
+    if ! ip_toml=$(krill_ip_toml); then
+        die "KRILL_IP invalido: '$KRILL_IP' (use IPs separados por virgula)"
+    fi
 
     local cache="${KRILL_CACHE_DIR%/}/"
     local service_uri="$KRILL_SERVICE_URI"
@@ -321,7 +402,7 @@ configurar_krill() {
 # /etc/krill.conf — Krill CA (RPKI)
 # Gerado por scripts/services/rpki-ca.sh em $(date '+%Y-%m-%d %H:%M:%S')
 #
-#   API/UI : https://127.0.0.1:$KRILL_PORT/ (somente localhost)
+#   API/UI : $(krill_url) ($KRILL_IP:$KRILL_PORT)
 #   Socket : $KRILL_SOCKET (krillc)
 #   Dados  : $cache
 #   Token  : $KRILL_TOKEN
@@ -335,7 +416,7 @@ log_level = "$nivel"
 storage_uri = "$cache"
 admin_token = "$KRILL_ADMIN_TOKEN"
 
-ip = "127.0.0.1"
+ip = $ip_toml
 port = $KRILL_PORT
 
 unix_socket = "$KRILL_SOCKET"
@@ -353,6 +434,16 @@ EOF
         warn "usuario $KRILL_USER ainda nao existe — ajuste de permissoes sera refeito pelo servico"
     fi
     chmod 640 "$KRILL_CONF"
+
+    if krill_exposto; then
+        warn "Krill escutando em $KRILL_IP:$KRILL_PORT (acessivel pela rede)"
+        warn "UI/API usam certificado autoassinado; restrinja por firewall e mantenha o token em segredo"
+        if [ "$KRILL_SERVICE_URI" = "https://localhost:$KRILL_PORT/" ]; then
+            warn "KRILL_SERVICE_URI continua local; defina o FQDN publico se este Krill for parent/publication server"
+        fi
+    else
+        ok "Krill escutando apenas em $KRILL_IP:$KRILL_PORT"
+    fi
 
     ok "configuracao escrita em $KRILL_CONF"
 }
@@ -455,8 +546,8 @@ gerar_credenciais() {
 # Gerado em $(date '+%Y-%m-%d %H:%M:%S')
 # Mantenha este arquivo somente com o root (chmod 600).
 
-URL local.......: https://127.0.0.1:$KRILL_PORT/
-                  (certificado self-signed; use tunel SSH para acessar de fora)
+URL.............: $(krill_url)
+                  (certificado self-signed; escuta em $KRILL_IP:$KRILL_PORT)
 Socket Unix.....: $KRILL_SOCKET
 Token admin.....: $KRILL_ADMIN_TOKEN
 CA handle.......: ${KRILL_CA_HANDLE:-<nao criada>}
@@ -468,11 +559,11 @@ Comandos uteis:
   krillc list
   krillc show --ca ${KRILL_CA_HANDLE:-HANDLE}
   krillc roas list --ca ${KRILL_CA_HANDLE:-HANDLE}
-  curl -k -H "Authorization: Bearer $KRILL_ADMIN_TOKEN" https://127.0.0.1:$KRILL_PORT/api/v1/status
+  curl -k -H "Authorization: Bearer $KRILL_ADMIN_TOKEN" $(krill_url)api/v1/status
 
-Acesso remoto a UI (tunel SSH):
-  ssh -L $KRILL_PORT:localhost:$KRILL_PORT root@<servidor>
-  depois abra https://localhost:$KRILL_PORT/
+Acesso a UI: $(krill_url) (certificado self-signed)
+  - tuneis SSH: ssh -L $KRILL_PORT:localhost:$KRILL_PORT root@<servidor>
+  - bind atual: $KRILL_IP:$KRILL_PORT (KRILL_IP=127.0.0.1 restringe a localhost)
 EOF
     chmod 600 "$KRILL_CRED_FILE"
     chown root:root "$KRILL_CRED_FILE"
@@ -489,7 +580,7 @@ documentar_fluxo_rfc8183() {
     cat > "$KRILL_CA_DIR/LEIA-ME.md" <<EOF
 # RPKI com Krill — fluxo RFC 8183
 
-Esta instalacao roda o Krill apenas em 127.0.0.1:$KRILL_PORT, com socket Unix
+Esta instalacao roda o Krill em $KRILL_IP:$KRILL_PORT ($(krill_url)), com socket Unix
 em $KRILL_SOCKET. A CA local foi criada com o handle \`${KRILL_CA_HANDLE:-<nao criada>}\`.
 
 ## 1. Solicitar recursos ao parent (NIC.br)
@@ -554,7 +645,10 @@ Verifique:
 - O token de administracao e o resumo de credenciais estao em
   \`$KRILL_CRED_FILE\` (chmod 600).
 - Para expor a UI/API fora do servidor, use proxy reverso com TLS ou tunel SSH;
-  mantenha \`ip = "127.0.0.1"\`.
+  para liberar direto no bind use \`KRILL_IP=0.0.0.0\` (com firewall), ou
+  \`KRILL_IP=127.0.0.1\` para voltar a localhost. Bind atual: \`$KRILL_IP:$KRILL_PORT\`.
+- Se este Krill for parent/publication server para CAs remotas, defina
+  \`KRILL_SERVICE_URI\` com o FQDN publico (sempre \`https://\`).
 EOF
 
     chmod 600 "$KRILL_CA_DIR/LEIA-ME.md"
@@ -567,7 +661,8 @@ resumo() {
     info "Servico   : krill ($(systemctl is-active krill 2>/dev/null || echo inativo))"
     info "Config    : $KRILL_CONF"
     info "Dados     : $KRILL_CACHE_DIR"
-    info "URL local : https://127.0.0.1:$KRILL_PORT/"
+    info "Escuta    : $KRILL_IP:$KRILL_PORT"
+    info "URL       : $(krill_url)"
     info "Socket    : $KRILL_SOCKET"
     info "CA handle : ${KRILL_CA_HANDLE:-<nao criada>}"
     info "Token     : $KRILL_TOKEN"
@@ -575,7 +670,7 @@ resumo() {
     info "RFC 8183  : $KRILL_CA_DIR"
 
     dialog_msg "RPKI CA :: concluido" \
-"Krill instalado e configurado.\n\nCA handle: ${KRILL_CA_HANDLE:-<nao criada>}\nURL local: https://127.0.0.1:$KRILL_PORT/\nConfig: $KRILL_CONF\nToken: $KRILL_TOKEN\nCredenciais: $KRILL_CRED_FILE\n\nChild Request: $KRILL_CA_DIR/child-request.xml\nPublisher Request: $KRILL_CA_DIR/publisher-request.xml\n\nFluxo RFC 8183 (NIC.br): $KRILL_CA_DIR/LEIA-ME.md"
+"Krill instalado e configurado.\n\nCA handle: ${KRILL_CA_HANDLE:-<nao criada>}\nURL: $(krill_url)\nEscuta: $KRILL_IP:$KRILL_PORT\nConfig: $KRILL_CONF\nToken: $KRILL_TOKEN\nCredenciais: $KRILL_CRED_FILE\n\nChild Request: $KRILL_CA_DIR/child-request.xml\nPublisher Request: $KRILL_CA_DIR/publisher-request.xml\n\nFluxo RFC 8183 (NIC.br): $KRILL_CA_DIR/LEIA-ME.md"
 }
 
 # -----------------------------------------------------------------------------
@@ -587,16 +682,24 @@ main() {
     check_root
     mkdir -p "$BACKUP_DIR"
 
+    if [ "$KRILL_LISTEN_EXPLICITO" -eq 0 ] && [ "${KRILL_YES:-0}" != "1" ] \
+        && dialog_confirm "RPKI CA :: acesso" \
+            "Expor a UI/API do Krill na rede (https://0.0.0.0:$KRILL_PORT)?\n\nNao = somente localhost (recomendado).\nO certificado e autoassinado e a UI/API exigem o token admin." "nao"; then
+        KRILL_IP="0.0.0.0"
+        info "Krill sera exposto em 0.0.0.0 (IPv4)"
+    fi
+
     section "RPKI CA :: parametros"
     info "Config    : $KRILL_CONF"
     info "Dados     : $KRILL_CACHE_DIR"
-    info "URL local : https://127.0.0.1:$KRILL_PORT/"
+    info "Escuta    : $KRILL_IP:$KRILL_PORT"
+    info "URL       : $(krill_url)"
     info "Token     : $KRILL_TOKEN"
     info "Handle    : ${KRILL_CA_HANDLE:-<perguntar>}"
 
     if [ "${KRILL_YES:-0}" != "1" ]; then
         if ! dialog_confirm "RPKI CA :: confirmar" \
-            "Instalar o Krill (CA) com estes parametros?\n\nConfig: $KRILL_CONF\nDados : $KRILL_CACHE_DIR\nURL   : https://127.0.0.1:$KRILL_PORT/" "sim"; then
+            "Instalar o Krill (CA) com estes parametros?\n\nConfig: $KRILL_CONF\nDados : $KRILL_CACHE_DIR\nEscuta: $KRILL_IP:$KRILL_PORT\nURL   : $(krill_url)" "sim"; then
             info "Instalacao cancelada — nada foi alterado."
             info "Para instalar sem confirmacao: KRILL_YES=1 bash $0"
             exit 0
