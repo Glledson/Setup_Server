@@ -277,15 +277,16 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `BACKUP_DIR` | `/root/setup_backup_<timestamp>` | All modules except `dns-recursivo.sh` | Backup destination; reverse DNS saves `named.conf.local.bak` here; recursive DNS fixes its own timestamped directory |
 | `SSH_PUB_KEY` | *(interactive prompt)* | SSH key | Public key added to `/root/.ssh/authorized_keys` |
 | `SSH_PORT` | `29019` | SSH config | Default value pre-filled in the port prompt |
-| `DB_PASS` | *(required)* | Monitoring / FTP | Password of the service DB user (`zabbix` / `pureftpd`) |
+| `DB_PASS` | *(required; FTP prompts)* | Monitoring / FTP | Password of the service DB user (`zabbix` / `pureftpd`); FTP asks via `dialog` when omitted (text prompt without a TTY) |
 | `DB_ROOT_PASS` | *(empty = socket auth)* | Monitoring / FTP | MariaDB root password, only when root does not use socket authentication |
 | `DB_NAME` | `pureftpd` | FTP | Name of the Pure-FTPd database |
 | `DB_USER` | `pureftpd` | FTP | Pure-FTPd database user |
-| `FTP_PASS` | *(generated)* | FTP | Password for seeded FTP accounts; generated and saved to `CRED_FILE` on first install when omitted |
+| `FTP_PASS` | *(generated)* | FTP | Password for seeded FTP accounts; generated when omitted. An explicit value is used for **new** accounts only — existing passwords are never overwritten |
 | `FTP_UID_GID` | `2001` | FTP | UID/GID used for `ftpuser` / `ftpgroup` |
 | `FTP_BASE_DIR` | `/var/pure-ftpd` | FTP | Base directory for FTP accounts |
 | `SSL_PATH` | `/etc/ssl/private` | FTP | Directory of the TLS certificate |
-| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | File with the generated FTP password, its SHA-512 hash and `DB_PASS` (chmod 600) |
+| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Written (chmod 600) only when `FTP_PASS` was generated **and** at least one account was created; contains the FTP password, its SHA-512 hash and `DB_PASS` |
+| `FTP_YES` | `0` | FTP | `1` skips the confirmation prompt (unattended runs; `DB_PASS` must still be supplied) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoring / FTP | Set to `1` **only in labs** to allow legacy default passwords |
 | `RPKI_RTR_LISTEN` | `0.0.0.0:3323,[::1]:3323` | RPKI Validator | RTR listen addresses (comma-separated) |
 | `RPKI_HTTP_LISTEN` | `0.0.0.0:8323,[::1]:8323` | RPKI Validator | HTTP status/validity addresses |
@@ -327,6 +328,8 @@ Behavior can be adjusted through environment variables, without editing the scri
 > `DB_ROOT_PASS` is shared by Monitoring and FTP. On Debian, `root` normally authenticates through the local Unix socket, so leave it empty; set it only if a password was configured for the DB root user. The scripts no longer change the root password.
 >
 > FTP passwords are stored in MariaDB as SHA-512 crypt hashes (`MYSQLCrypt crypt`), never in cleartext. Re-running `monitoring.sh` preserves the Zabbix database and history; re-running `ftp.sh` never overwrites seeded account passwords.
+>
+> `DB_PASS` for FTP is interpolated into SQL and `/etc/pure-ftpd/db/mysql.conf`, so only `A-Z a-z 0-9 @ . _ + -` are accepted. Without a TTY, provide `DB_PASS` in the environment and set `FTP_YES=1` to skip the confirmation.
 >
 > The `dns-recursivo.sh` service accepts the flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. The client network is set through the environment variable `CLIENT_NET=CIDR` (default: auto-detected from the primary interface), not as a CLI flag. Automatic reboot is **opt-in** and is cancelled if any step fails.
 >
@@ -372,10 +375,11 @@ Cancelling any prompt aborts before sysctl/NTP/zone changes are applied.
 ```bash
 # MariaDB root uses socket auth; only DB_PASS is mandatory
 DB_PASS='senha-forte' bash scripts/services/monitoring.sh
-DB_PASS='outra-senha-forte' bash scripts/services/ftp.sh
 
-# FTP_PASS is generated automatically; retrieve it from:
-cat /root/ftp_credenciais.txt
+# For FTP, FTP_YES=1 is required when there is no interactive terminal;
+# FTP_PASS is generated automatically on first install.
+FTP_YES=1 DB_PASS='outra-senha-forte' bash scripts/services/ftp.sh
+cat /root/ftp_credenciais.txt   # only if a password was generated and accounts were created
 ```
 
 <details>

@@ -277,15 +277,16 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `BACKUP_DIR` | `/root/setup_backup_<timestamp>` | Todos os módulos, exceto `dns-recursivo.sh` | Diretório de backup; o DNS reverso salva `named.conf.local.bak` aqui; o recursivo usa seu próprio diretório com timestamp |
 | `SSH_PUB_KEY` | *(prompt interativo)* | Chave SSH | Chave pública adicionada em `/root/.ssh/authorized_keys` |
 | `SSH_PORT` | `29019` | Config. SSH | Valor padrão pré-preenchido no prompt da porta |
-| `DB_PASS` | *(obrigatório)* | Monitoramento / FTP | Senha do usuário de banco do serviço (`zabbix` / `pureftpd`) |
+| `DB_PASS` | *(obrigatório; FTP pede)* | Monitoramento / FTP | Senha do usuário de banco do serviço (`zabbix` / `pureftpd`); no FTP é pedida via `dialog` quando omitida (prompt texto sem TTY) |
 | `DB_ROOT_PASS` | *(vazio = socket)* | Monitoramento / FTP | Senha do root do MariaDB, apenas se ele não usar autenticação por socket |
 | `DB_NAME` | `pureftpd` | FTP | Nome do banco do Pure-FTPd |
 | `DB_USER` | `pureftpd` | FTP | Usuário do banco do Pure-FTPd |
-| `FTP_PASS` | *(gerada)* | FTP | Senha das contas semeadas; gerada e salva em `CRED_FILE` na primeira instalação quando omitida |
+| `FTP_PASS` | *(gerada)* | FTP | Senha das contas semeadas; gerada quando omitida. Um valor explícito é usado apenas em contas **novas** — senhas existentes nunca são sobrescritas |
 | `FTP_UID_GID` | `2001` | FTP | UID/GID usado para `ftpuser` / `ftpgroup` |
 | `FTP_BASE_DIR` | `/var/pure-ftpd` | FTP | Diretório base das contas FTP |
 | `SSL_PATH` | `/etc/ssl/private` | FTP | Diretório do certificado TLS |
-| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Arquivo com a senha FTP gerada, o hash SHA-512 e `DB_PASS` (chmod 600) |
+| `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Gravado (chmod 600) somente quando `FTP_PASS` foi gerada **e** pelo menos uma conta foi criada; contém a senha FTP, o hash SHA-512 e `DB_PASS` |
+| `FTP_YES` | `0` | FTP | `1` dispensa a confirmação (execução sem interação; `DB_PASS` continua obrigatório) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoramento / FTP | Use `1` **apenas em laboratório** para aceitar senhas padrão legadas |
 | `RPKI_RTR_LISTEN` | `0.0.0.0:3323,[::1]:3323` | RPKI Validador | Endereços de escuta RTR (separados por vírgula) |
 | `RPKI_HTTP_LISTEN` | `0.0.0.0:8323,[::1]:8323` | RPKI Validador | Endereços HTTP de status/validade |
@@ -327,6 +328,8 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 > `DB_ROOT_PASS` é compartilhado por Monitoramento e FTP. No Debian, `root` normalmente autentica via socket local — deixe vazio; defina apenas se uma senha tiver sido configurada para o root do banco. Os scripts não alteram mais a senha do root.
 >
 > As senhas FTP são armazenadas no MariaDB como hash SHA-512 crypt (`MYSQLCrypt crypt`), nunca em texto claro. Reexecutar `monitoring.sh` preserva o banco e o histórico do Zabbix; reexecutar `ftp.sh` nunca sobrescreve as senhas das contas semeadas.
+>
+> O `DB_PASS` do FTP é interpolado em SQL e em `/etc/pure-ftpd/db/mysql.conf`; por isso apenas `A-Z a-z 0-9 @ . _ + -` são aceitos. Sem TTY, forneça `DB_PASS` no ambiente e use `FTP_YES=1` para dispensar a confirmação.
 >
 > O serviço `dns-recursivo.sh` aceita as flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. A rede de clientes é definida pela variável de ambiente `CLIENT_NET=CIDR` (padrão: auto a partir da interface principal), não como flag de CLI. O reboot automático é **opcional** e é cancelado se alguma etapa falhar.
 >
@@ -372,10 +375,11 @@ Cancelar qualquer prompt aborta antes de aplicar sysctl/NTP ou alterar zonas.
 ```bash
 # root do MariaDB usa autenticação por socket; apenas DB_PASS é obrigatório
 DB_PASS='senha-forte' bash scripts/services/monitoring.sh
-DB_PASS='outra-senha-forte' bash scripts/services/ftp.sh
 
-# FTP_PASS é gerada automaticamente; recupere em:
-cat /root/ftp_credenciais.txt
+# No FTP, FTP_YES=1 é necessário quando não há terminal interativo;
+# FTP_PASS é gerada automaticamente na primeira instalação.
+FTP_YES=1 DB_PASS='outra-senha-forte' bash scripts/services/ftp.sh
+cat /root/ftp_credenciais.txt   # apenas se uma senha foi gerada e contas foram criadas
 ```
 
 <details>
