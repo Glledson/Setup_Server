@@ -56,8 +56,8 @@ Instala o NTPsec e libera o servidor de tempo para as redes:
 mais os blocos publicos informados.
 
 Variaveis de ambiente:
-  NTPSEC_IPV4_PUBLIC  bloco IPv4 publico em CIDR (pedido se ausente)
-  NTPSEC_IPV6_PUBLIC  bloco IPv6 publico em CIDR (pedido se ausente)
+  NTPSEC_IPV4_PUBLIC  bloco IPv4 publico em CIDR (pedido se ausente; 'nenhum' pula)
+  NTPSEC_IPV6_PUBLIC  bloco IPv6 publico em CIDR (pedido se ausente; 'nenhum' pula)
   NTPSEC_SERVERS      servidores upstream, separados por espaco
                       (padrao: servidores NTP.br)
   NTPSEC_CONF         arquivo de configuracao (padrao: $NTPSEC_CONF)
@@ -118,19 +118,47 @@ dialog_confirm() {
 
 pedir_cidr() {
     local nome="$1" titulo="$2" texto="$3" sugestao="$4" resposta=""
+    local aviso="Digite o CIDR, ou 'nenhum' para nao liberar nenhum bloco."
 
-    if tem_dialog && tem_tty; then
-        resposta=$(dialog --title "$titulo" --inputbox "$texto" 11 76 "$sugestao" \
-            3>&1 1>&2 2>&3 < /dev/tty) || return 1
-    elif tem_tty; then
-        printf '%s [%s]: ' "$texto" "$sugestao" > /dev/tty
-        IFS= read -r resposta < /dev/tty || return 1
-        [ -n "$resposta" ] || resposta="$sugestao"
-    else
-        die "Defina $nome no ambiente (sem terminal interativo)."
-    fi
+    while :; do
+        if tem_dialog && tem_tty; then
+            resposta=$(dialog --title "$titulo" --inputbox "$texto\n\n$aviso" 12 76 "$sugestao" \
+                3>&1 1>&2 2>&3 < /dev/tty) || return 1
+        elif tem_tty; then
+            if [ -n "$sugestao" ]; then
+                printf '%s [%s]: ' "$texto" "$sugestao" > /dev/tty
+            else
+                printf '%s: ' "$texto" > /dev/tty
+            fi
+            IFS= read -r resposta < /dev/tty || return 1
+            [ -n "$resposta" ] || resposta="$sugestao"
+        else
+            die "Defina $nome no ambiente (sem terminal interativo)."
+        fi
+
+        [ -n "$resposta" ] && break
+
+        sugestao=""
+        printf '\n%s\n' "Resposta vazia. $aviso" > /dev/tty
+    done
 
     printf '%s' "$resposta"
+}
+
+# "nenhum"/"none"/"-" significam: nao adicionar regra de ACL para esse bloco.
+sem_bloco() {
+    case "${1,,}" in
+        nenhum|none|'-') return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+rotulo_bloco() {
+    if sem_bloco "$1"; then
+        printf 'nenhum'
+    else
+        printf '%s' "$1"
+    fi
 }
 
 # -----------------------------------------------------------------------------
@@ -219,9 +247,12 @@ instalar_ntpsec() {
 configurar_ntpsec() {
     section "NTPsec :: configuracao"
     mkdir -p "$(dirname "$NTPSEC_CONF")"
+    # Evita o aviso "statistics directory ... does not exist" do ntpd.
+    install -d -o ntpsec -g ntpsec /var/log/ntpsec 2>/dev/null \
+        || warn "nao foi possivel criar /var/log/ntpsec (apenas estatisticas)"
     backup_file "$NTPSEC_CONF"
 
-    local tmp="${NTPSEC_CONF}.new" rede
+    local tmp="${NTPSEC_CONF}.new" rede servidor
     {
         # Preserva linhas digitadas pelo operador fora dos marcadores.
         if [ -f "$NTPSEC_CONF" ] && grep -q '^# >>> NTPSEC START' "$NTPSEC_CONF"; then
@@ -237,9 +268,9 @@ configurar_ntpsec() {
 # Servidor NTPsec — UDP/123
 driftfile /var/lib/ntpsec/ntp.drift
 leapfile /usr/share/zoneinfo/leap-seconds.list
+statsdir /var/log/ntpsec/
 
 # Padrao: sem ntpq e sem servir tempo, exceto as redes liberadas abaixo.
-# "source" libera as respostas dos servidores upstream (NTP.br).
 restrict default kod limited nomodify noquery noserve
 restrict source kod limited nomodify
 
@@ -247,9 +278,19 @@ restrict source kod limited nomodify
 restrict 127.0.0.1
 restrict ::1
 
+# Upstream NTP.br: libera explicitamente as respostas mesmo com noserve no default.
+EOF
+        for servidor in "${SERVIDORES[@]}"; do
+            printf 'restrict %s\n' "$servidor"
+        done
+
+        cat <<EOF
+
 # Redes liberadas (consulta/sincronizacao; sem modificacao)
 EOF
         for rede in "${REDES_FIXAS[@]}" "$NTPSEC_IPV4_PUBLIC" "$NTPSEC_IPV6_PUBLIC"; do
+            [ -n "$rede" ] || continue
+            sem_bloco "$rede" && continue
             printf 'restrict %s kod limited nomodify\n' "$rede"
         done
 
@@ -257,7 +298,6 @@ EOF
 
 # Fontes de tempo — NTP.br (sobrescreva com NTPSEC_SERVERS)
 EOF
-        local servidor
         for servidor in "${SERVIDORES[@]}"; do
             printf 'server %s iburst\n' "$servidor"
         done
@@ -288,7 +328,8 @@ finalizar() {
     info "Liberadas:"
     local rede
     for rede in "${REDES_FIXAS[@]}" "$NTPSEC_IPV4_PUBLIC" "$NTPSEC_IPV6_PUBLIC"; do
-        printf '           - %s\n' "$rede"
+        [ -n "$rede" ] || continue
+        info "  - $(rotulo_bloco "$rede")"
     done
     info "Verificar: ntpq -p"
 }
@@ -308,7 +349,11 @@ main() {
             info "Instalacao cancelada — nada foi alterado."
             exit 0
         }
-        [ -n "$NTPSEC_IPV4_PUBLIC" ] || die "NTPSEC_IPV4_PUBLIC nao pode ser vazio"
+    fi
+    if sem_bloco "$NTPSEC_IPV4_PUBLIC"; then
+        NTPSEC_IPV4_PUBLIC=""
+    else
+        validar_cidr4 "NTPSEC_IPV4_PUBLIC" "$NTPSEC_IPV4_PUBLIC"
     fi
 
     if [ -z "$NTPSEC_IPV6_PUBLIC" ]; then
@@ -317,24 +362,25 @@ main() {
             info "Instalacao cancelada — nada foi alterado."
             exit 0
         }
-        [ -n "$NTPSEC_IPV6_PUBLIC" ] || die "NTPSEC_IPV6_PUBLIC nao pode ser vazio"
+    fi
+    if sem_bloco "$NTPSEC_IPV6_PUBLIC"; then
+        NTPSEC_IPV6_PUBLIC=""
+    else
+        validar_cidr6 "NTPSEC_IPV6_PUBLIC" "$NTPSEC_IPV6_PUBLIC"
     fi
 
-    validar_cidr4 "NTPSEC_IPV4_PUBLIC" "$NTPSEC_IPV4_PUBLIC"
-    validar_cidr6 "NTPSEC_IPV6_PUBLIC" "$NTPSEC_IPV6_PUBLIC"
-
     section "NTPsec :: parametros"
-    info "IPv4 publico : $NTPSEC_IPV4_PUBLIC"
-    info "IPv6 publico : $NTPSEC_IPV6_PUBLIC"
+    info "IPv4 publico : $(rotulo_bloco "$NTPSEC_IPV4_PUBLIC")"
+    info "IPv6 publico : $(rotulo_bloco "$NTPSEC_IPV6_PUBLIC")"
     info "Upstream NTP.br: ${#SERVIDORES[@]} servidores"
     info "Redes fixas  : ${REDES_FIXAS[*]}"
     info "Config       : $NTPSEC_CONF"
 
     if [ "$NTPSEC_YES" != "1" ]; then
         if ! dialog_confirm "NTPsec :: confirmar" \
-            "Instalar o NTPsec e liberar estas redes?\n\n${REDES_FIXAS[*]}\n$NTPSEC_IPV4_PUBLIC\n$NTPSEC_IPV6_PUBLIC\n\nUpstream: NTP.br (${#SERVIDORES[@]} servidores)"; then
+            "Instalar o NTPsec e liberar estas redes?\n\n${REDES_FIXAS[*]}\n$(rotulo_bloco "$NTPSEC_IPV4_PUBLIC")\n$(rotulo_bloco "$NTPSEC_IPV6_PUBLIC")\n\nUpstream: NTP.br (${#SERVIDORES[@]} servidores)"; then
             info "Instalacao cancelada — nada foi alterado."
-            info "Para instalar sem confirmacao: NTPSEC_YES=1 NTPSEC_IPV4_PUBLIC=... NTPSEC_IPV6_PUBLIC=... bash $0"
+            info "Para instalar sem confirmacao: NTPSEC_YES=1 NTPSEC_IPV4_PUBLIC=<cidr|nenhum> NTPSEC_IPV6_PUBLIC=<cidr|nenhum> bash $0"
             exit 0
         fi
     fi
