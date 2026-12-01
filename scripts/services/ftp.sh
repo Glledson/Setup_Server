@@ -148,25 +148,72 @@ validar_uid_gid() {
 }
 
 # -----------------------------------------------------------------------------
+# APT com retry (o lock do dpkg pode ficar ocupado por triggers do pacote anterior)
+# -----------------------------------------------------------------------------
+
+apt_com_retry() {
+    local desc="$1" rc=0 tentativa=1 max=4 saida=""
+    shift
+
+    printf '  %s→%s %-55s' "$BLUE" "$RESET" "$desc"
+    while [ "$tentativa" -le "$max" ]; do
+        rc=0
+        saida=$("$@" 2>&1) || rc=$?
+        printf '%s\n' "$saida" >> "$LOG_FILE" 2>/dev/null || true
+
+        if [ "$rc" -eq 0 ]; then
+            printf '%sOK%s\n' "$GREEN" "$RESET"
+            return 0
+        fi
+
+        if printf '%s\n' "$saida" | grep -Eq 'Could not get lock|Unable to acquire the dpkg frontend lock'; then
+            printf '\n'
+            warn "lock do apt ocupado (tentativa $tentativa/$max) — aguardando 10s"
+            sleep 10
+            tentativa=$((tentativa + 1))
+            printf '  %s→%s %-55s' "$BLUE" "$RESET" "$desc"
+            continue
+        fi
+        break
+    done
+
+    printf '%sFALHOU%s\n' "$RED" "$RESET"
+    error "Comando falhou (rc=$rc): $*"
+    error "Se o lock persistir: ps aux | grep -E 'apt|dpkg' ; dpkg --configure -a"
+    printf '%s\n' "$saida" | tail -n 12 >&2 || true
+    return "$rc"
+}
+
+# -----------------------------------------------------------------------------
 # Etapas
 # -----------------------------------------------------------------------------
 
 instalar_dependencias() {
     section "FTP :: dependencias"
-    step "Atualizando listas do APT..." apt-get update -y
-    step "Instalando dependencias basicas..." apt-get install -y sudo curl wget gnupg2 openssl
+    apt_com_retry "Atualizando listas do APT..." apt-get update -y \
+        || die "falha ao atualizar o APT"
+    apt_com_retry "Instalando dependencias basicas..." apt-get install -y sudo curl wget gnupg2 openssl \
+        || die "falha ao instalar dependencias basicas"
     ok "dependencias basicas instaladas"
 }
 
 instalar_pacotes() {
     section "FTP :: pacotes"
+    local faltando=() pacote
+
     for pacote in mariadb-server mariadb-client pure-ftpd-mysql; do
         if dpkg -s "$pacote" > /dev/null 2>&1; then
             printf '  -> %-24s%sJA INSTALADO%s\n' "$pacote" "$GREEN" "$RESET"
         else
-            step "Instalando $pacote..." apt-get install -y "$pacote"
+            faltando+=("$pacote")
         fi
     done
+
+    if [ "${#faltando[@]}" -gt 0 ]; then
+        # Uma unica chamada evita disputa de lock entre os proprios pacotes.
+        apt_com_retry "Instalando ${faltando[*]}..." apt-get install -y "${faltando[@]}" \
+            || die "falha ao instalar: ${faltando[*]}"
+    fi
 }
 
 provisionar_mariadb() {
