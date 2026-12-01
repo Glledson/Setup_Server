@@ -12,6 +12,7 @@ source "$SCRIPT_DIR/lib/common.sh"
 
 NTPSEC_IPV4_PUBLIC="${NTPSEC_IPV4_PUBLIC:-}"
 NTPSEC_IPV6_PUBLIC="${NTPSEC_IPV6_PUBLIC:-}"
+NTPSEC_CONFIG_IPV6="${NTPSEC_CONFIG_IPV6:-ask}"
 NTPSEC_CONF="${NTPSEC_CONF:-/etc/ntpsec/ntp.conf}"
 NTPSEC_YES="${NTPSEC_YES:-0}"
 
@@ -57,7 +58,8 @@ mais os blocos publicos informados.
 
 Variaveis de ambiente:
   NTPSEC_IPV4_PUBLIC  bloco IPv4 publico em CIDR (pedido se ausente; 'nenhum' pula)
-  NTPSEC_IPV6_PUBLIC  bloco IPv6 publico em CIDR (pedido se ausente; 'nenhum' pula)
+  NTPSEC_IPV6_PUBLIC  bloco IPv6 publico em CIDR ('nenhum' pula)
+  NTPSEC_CONFIG_IPV6  ask/1/0 — pergunta, configura ou ignora IPv6 (padrao: ask)
   NTPSEC_SERVERS      servidores upstream, separados por espaco
                       (padrao: servidores NTP.br)
   NTPSEC_CONF         arquivo de configuracao (padrao: $NTPSEC_CONF)
@@ -114,6 +116,40 @@ dialog_confirm() {
         [sSyY]*) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+# Retorno: 0 = sim, 1 = nao, 2 = cancelado/sem terminal.
+perguntar_sim_nao() {
+    local titulo="$1" texto="$2" padrao="$3" rc=0 resposta="" sufixo="[s/N]"
+
+    if tem_dialog && tem_tty; then
+        if [ "$padrao" = "1" ]; then
+            dialog --title "$titulo" --yesno "$texto" 10 72 < /dev/tty || rc=$?
+        else
+            dialog --defaultno --title "$titulo" --yesno "$texto" 10 72 < /dev/tty || rc=$?
+        fi
+        case "$rc" in
+            0) return 0 ;;
+            1) return 1 ;;
+            *) return 2 ;;
+        esac
+    fi
+
+    if ! tem_tty; then
+        return 2
+    fi
+
+    [ "$padrao" = "1" ] && sufixo="[S/n]"
+    while :; do
+        printf '%s %s: ' "$texto" "$sufixo" > /dev/tty
+        IFS= read -r resposta < /dev/tty || return 2
+        case "${resposta,,}" in
+            '') if [ "$padrao" = "1" ]; then return 0; else return 1; fi ;;
+            s|sim|y|yes) return 0 ;;
+            n|nao|no) return 1 ;;
+            *) printf 'Responda s ou n.\n' > /dev/tty ;;
+        esac
+    done
 }
 
 pedir_cidr() {
@@ -270,8 +306,10 @@ driftfile /var/lib/ntpsec/ntp.drift
 leapfile /usr/share/zoneinfo/leap-seconds.list
 statsdir /var/log/ntpsec/
 
-# Padrao: sem ntpq e sem servir tempo, exceto as redes liberadas abaixo.
-restrict default kod limited nomodify noquery noserve
+# Padrao: ignora quem nao estiver listado; "source" libera as respostas
+# dos upstreams. Nao usar "noserve" aqui: ele descarta tambem as respostas
+# (mode 4) dos proprios servidores de tempo.
+restrict default ignore
 restrict source kod limited nomodify
 
 # Loopback
@@ -357,11 +395,40 @@ main() {
     fi
 
     if [ -z "$NTPSEC_IPV6_PUBLIC" ]; then
-        NTPSEC_IPV6_PUBLIC=$(pedir_cidr NTPSEC_IPV6_PUBLIC "NTPsec :: IPv6 publico" \
-            "Informe o bloco IPv6 publico (CIDR):" "$(detectar_ipv6)") || {
-            info "Instalacao cancelada — nada foi alterado."
-            exit 0
-        }
+        local ipv6_sugerido quer_ipv6=0 padrao=0 rc=0
+        ipv6_sugerido=$(detectar_ipv6)
+        [ -n "$ipv6_sugerido" ] && padrao=1
+
+        case "${NTPSEC_CONFIG_IPV6,,}" in
+            1|s|sim|y|yes)
+                quer_ipv6=1
+                ;;
+            0|n|nao|no|nenhum|'-')
+                quer_ipv6=0
+                ;;
+            ask)
+                perguntar_sim_nao "NTPsec :: IPv6 publico" \
+                    "Deseja configurar o bloco IPv6 publico?\n\nSe nao, nenhuma regra IPv6 sera adicionada." \
+                    "$padrao" && quer_ipv6=1 || rc=$?
+                if [ "$rc" -eq 2 ]; then
+                    info "Instalacao cancelada — nada foi alterado."
+                    exit 0
+                fi
+                ;;
+            *)
+                die "NTPSEC_CONFIG_IPV6 invalido: '$NTPSEC_CONFIG_IPV6' (use ask, 1 ou 0)"
+                ;;
+        esac
+
+        if [ "$quer_ipv6" -eq 1 ]; then
+            NTPSEC_IPV6_PUBLIC=$(pedir_cidr NTPSEC_IPV6_PUBLIC "NTPsec :: IPv6 publico" \
+                "Informe o bloco IPv6 publico (CIDR):" "$ipv6_sugerido") || {
+                info "Instalacao cancelada — nada foi alterado."
+                exit 0
+            }
+        else
+            NTPSEC_IPV6_PUBLIC="nenhum"
+        fi
     fi
     if sem_bloco "$NTPSEC_IPV6_PUBLIC"; then
         NTPSEC_IPV6_PUBLIC=""
