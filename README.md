@@ -59,6 +59,7 @@ Deploying a production server involves more than installing an OS. This toolkit 
 ✅ Monitoring with Zabbix + Grafana
 ✅ DNS recursive infrastructure with Unbound + FRR (BGP)
 ✅ DNS reverse zones with BIND9 (aligned IPv4 blocks + IPv6 /32)
+✅ NTPsec server with CIDR ACL and NTP.br upstreams
 ✅ FTP server with Pure-FTPd + MariaDB
 ✅ RPKI: Routinator (validation/ROV) and Krill (certification authority)
 
@@ -97,6 +98,7 @@ Setup_Server/
 │       ├── dns-reverso.sh
 │       ├── ftp.sh
 │       ├── monitoring.sh
+│       ├── ntpsec.sh
 │       ├── rpki-ca.sh
 │       └── rpki-validador.sh
 │
@@ -202,6 +204,7 @@ Adds your public key to `/root/.ssh/authorized_keys` with correct permissions. T
 | 📊 Monitoring | `scripts/services/monitoring.sh` | Zabbix (server + Agent 2) + Grafana |
 | 🌐 DNS Recursive | `scripts/services/dns-recursivo.sh` | Unbound + FRR (BGP) |
 | 🔎 DNS Reverse | `scripts/services/dns-reverso.sh` | BIND9 reverse zones (aligned IPv4 CIDR blocks + IPv6 /32) |
+| 🕒 NTPsec | `scripts/services/ntpsec.sh` | NTPsec time server (UDP/123) with CIDR-based ACL |
 | 🗂️ FTP | `scripts/services/ftp.sh` | Pure-FTPd with MariaDB backend |
 | 🛡️ RPKI Validator | `scripts/services/rpki-validador.sh` | Routinator (RTR `127.0.0.1:3323`, HTTP `127.0.0.1:8323`) + optional FRR ROV |
 | 🪪 RPKI CA | `scripts/services/rpki-ca.sh` | Krill CA (`127.0.0.1:3000`) with RFC 8183 child/publisher requests |
@@ -217,7 +220,7 @@ SETUP :: Setup do servidor
 
   PREPARAR   Sources, upgrade, packages and environment
   SSH        Port, key and banners
-  SERVICOS   Zabbix, DNS, FTP and RPKI
+  SERVICOS   Zabbix, DNS, NTP, FTP and RPKI
   LIMPEZA    Clear temporary files
   SAIR       Exit
 ```
@@ -227,7 +230,7 @@ Each category opens a submenu with the granular options:
 ```text
 PREPARAR > SOURCES / UPDATE / PACOTES / BASHCOMP / VIM / BASHRC
 SSH      > SSH / SSHKEY / BANNERPRE / BANNERPOS
-SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / FTP / RPKI VALIDADOR / RPKI CA
+SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / NTPSEC / FTP / RPKI VALIDADOR / RPKI CA
 ```
 
 `DNS REVERSO` opens the same ASN/domain/block/IPv6 prompts as the standalone script.
@@ -235,11 +238,13 @@ SERVICOS > MONITORAMENTO / DNS RECURSIVO / DNS REVERSO / FTP / RPKI VALIDADOR / 
 One tool, many server roles:
 
 ```text
-🌐 DNS Server        🔎 Reverse DNS         📊 Monitoring Server   🗂️ FTP Server
-└── DNS Recursive    └── BIND9 zones       └── Zabbix + Grafana   └── Pure-FTPd + MariaDB
-    (Unbound + FRR)
+🌐 DNS Server        🔎 Reverse DNS         📊 Monitoring Server   🕒 NTP Server
+└── DNS Recursive    └── BIND9 zones       └── Zabbix + Grafana   └── NTPsec
+    (Unbound + FRR)                                             (CIDR ACL)
 
-🛡️ RPKI Validator     🪪 RPKI CA
+🗂️ FTP Server        🛡️ RPKI Validator     🪪 RPKI CA
+└── Pure-FTPd        └── Routinator + FRR  └── Krill
+    + MariaDB
 └── Routinator + FRR  └── Krill
 ```
 
@@ -288,6 +293,11 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `CRED_FILE` | `/root/ftp_credenciais.txt` | FTP | Written (chmod 600) only when `FTP_PASS` was generated **and** at least one account was created; contains the FTP password, its SHA-512 hash and `DB_PASS` |
 | `FTP_YES` | `0` | FTP | `1` skips the confirmation prompt (unattended runs; `DB_PASS` must still be supplied) |
 | `ALLOW_DEFAULT_PASSWORDS` | `0` | Monitoring / FTP | Set to `1` **only in labs** to allow legacy default passwords |
+| `NTPSEC_IPV4_PUBLIC` | *(interactive prompt)* | NTPsec | Public IPv4 block in CIDR notation, added to the allowed networks |
+| `NTPSEC_IPV6_PUBLIC` | *(interactive prompt)* | NTPsec | Public IPv6 block in CIDR notation, added to the allowed networks |
+| `NTPSEC_SERVERS` | *(NTP.br servers)* | NTPsec | Upstream servers separated by spaces; overrides the default NTP.br list |
+| `NTPSEC_CONF` | `/etc/ntpsec/ntp.conf` | NTPsec | Configuration file; manual lines outside the markers are preserved |
+| `NTPSEC_YES` | `0` | NTPsec | `1` skips the confirmation prompt (blocks must still be provided) |
 | `RPKI_RTR_LISTEN` | `0.0.0.0:3323,[::1]:3323` | RPKI Validator | RTR listen addresses (comma-separated) |
 | `RPKI_HTTP_LISTEN` | `0.0.0.0:8323,[::1]:8323` | RPKI Validator | HTTP status/validity addresses |
 | `RPKI_BIND_ALL` | `1` | RPKI Validator | `1` binds RTR/HTTP on `0.0.0.0` (IPv4); `0` restricts to localhost |
@@ -334,6 +344,8 @@ Behavior can be adjusted through environment variables, without editing the scri
 > The `dns-recursivo.sh` service accepts the flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. The client network is set through the environment variable `CLIENT_NET=CIDR` (default: auto-detected from the primary interface), not as a CLI flag. Automatic reboot is **opt-in** and is cancelled if any step fails.
 >
 > The `dns-reverso.sh` service is available both in `SERVICOS > DNS REVERSO` and standalone. It prompts for **ASN**, **domain**, **IPv4 block** (1/2/4/8/16/32 zones) and **one IPv6 address** (used to derive a `/32` zone). Blocks are aligned downward to the correct CIDR: from `.243` with 4 zones it creates `181.191.240.0/22` (`.240`–`.243`). Zone files are prefixed with `AS<asn>-`, `named.conf.local` is preserved between `# >>> DNS REVERSO START/END` markers, and `named-checkzone` runs before BIND is restarted.
+>
+> **NTPsec.** The module asks for the public IPv4 and IPv6 blocks (with suggestions detected from the default route) and also allows `100.64.0.0/10`, `192.168.0.0/16`, `172.16.0.0/12` and `10.0.0.0/8`. Rules use `restrict <CIDR> kod limited nomodify` — queries/synchronization allowed, no modification; the default is `noserve`, and `restrict source` keeps upstreams working. By default it synchronizes with **NTP.br** servers (IPv4 and IPv6: `a.st1`, `c.st1`, `d.st1`, `e.st1`, `a/b/c.ntp.br` plus the `nu`/`jd`/`ce` GPS hosts); use `NTPSEC_SERVERS` to replace the list. Configuration lives between `# >>> NTPSEC START` / `# <<< NTPSEC END`, with a backup in `$BACKUP_DIR`. Open **UDP/123** in the firewall for the authorized networks. Without a TTY, set `NTPSEC_IPV4_PUBLIC`, `NTPSEC_IPV6_PUBLIC` and `NTPSEC_YES=1`.
 >
 > **RPKI modules.** `RPKI VALIDADOR` installs Routinator from the NLnet Labs Debian repository and serves RTR on `0.0.0.0:3323`/`[::1]:3323`, with HTTP status and validity checks on `0.0.0.0:8323`/`[::1]:8323` — reachable through the interface IP. With `RPKI_FRR_ROV=ask` (default) it can add the `rpki` cache and the `RPKI-ROV-IN` route-map to `frr.conf` between `# >>> RPKI ROV START` / `# <<< RPKI ROV END`; applying that route-map to BGP neighbors stays **manual**. Run the recursive DNS module first so FRR and `frr-rpki-rtrlib` exist (the `dns-recursivo.sh` re-run also preserves the RPKI block). `RPKI CA` installs Krill from the same repository, listens on `0.0.0.0:3000` by default (`https://<interface-ip>:3000/`), creates a CA handle and writes `child-request.xml` and `publisher-request.xml` to `/root/rpki-ca/`. Sending the Child Request to NIC.br and importing the returned parent/repository responses with `krillc parents add` and `krillc repo configure` is an operational step and is **not** automated.
 >
@@ -389,6 +401,7 @@ cat /root/ftp_credenciais.txt   # only if a password was generated and accounts 
 |---|---|
 | Run full interactive setup | `./setup_server.sh` |
 | Install only one service | `DB_PASS='senha-forte' bash scripts/services/monitoring.sh` |
+| Install NTPsec with NTP.br | `NTPSEC_IPV4_PUBLIC=200.0.0.0/24 NTPSEC_IPV6_PUBLIC=2804:db8::/32 NTPSEC_YES=1 bash scripts/services/ntpsec.sh` (or `SERVICOS > NTPSEC`) |
 | Install reverse DNS zones | `bash scripts/services/dns-reverso.sh` (or `SERVICOS > DNS REVERSO`) |
 | Pre-fill reverse DNS prompts | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
 | Install the RPKI validator | `bash scripts/services/rpki-validador.sh` (or `SERVICOS > RPKI VALIDADOR`) |
@@ -410,6 +423,7 @@ cat /root/ftp_credenciais.txt   # only if a password was generated and accounts 
 | Temporary APT log | `/tmp/setup-apt.log` |
 | DNS provisioning log | `/var/log/setup_trixie_<timestamp>.log` |
 | Reverse zone files | `/var/cache/bind/rev/AS<asn>-*` |
+| NTPsec configuration | `/etc/ntpsec/ntp.conf` |
 | Generated FTP credentials | `/root/ftp_credenciais.txt` (chmod 600) |
 | Monitoring credentials | `/root/monitoring_credenciais.txt` (chmod 600) |
 | Routinator config / cache | `/etc/routinator/routinator.conf`, `/var/lib/routinator/rpki-cache` |

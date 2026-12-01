@@ -39,16 +39,18 @@ instalar_servico() {
         exibir_resultado $rc
         warn "$label falhou (exit $rc)"
     fi
+    return "$rc"
 }
 
 instalar_servicos() {
     log "Abrindo menu de configuração de serviços"
     local selecao
     selecao=$(dialog --separate-output --title "SETUP :: Configuração de serviços" \
-        --checklist "Selecione com ESPAÇO o que deseja executar e confirme com ENTER:" 21 78 7 \
+        --checklist "Selecione com ESPAÇO o que deseja executar e confirme com ENTER:" 22 78 8 \
         "MONITORAMENTO"  "Zabbix + Grafana"        OFF \
         "DNS RECURSIVO"  "Unbound + FRR (BGP)"    OFF \
         "DNS REVERSO"    "BIND9 (IPv4 + IPv6 /32)" OFF \
+        "NTPSEC"         "NTPsec (UDP/123 + ACL)"  OFF \
         "FTP"            "Pure-FTPd + MariaDB"    OFF \
         "RPKI VALIDADOR" "Routinator (RPKI) + FRR" OFF \
         "RPKI CA"        "Krill (CA)"              OFF \
@@ -59,24 +61,31 @@ instalar_servicos() {
 
     [ -z "$selecao" ] && { log "Nenhum serviço selecionado"; return 0; }
 
-    local item
+    local item falhas=0
     # Mesma ideia do executar_selecionados: manter o stdin livre para os
     # modulos de servico (dialog, prompts de porta/ASN etc.).
     while IFS= read -r -u 9 item; do
         [ -z "$item" ] && continue
         case "$item" in
-            "MONITORAMENTO") instalar_servico "$SCRIPT_DIR/scripts/services/monitoring.sh" "MONITORAMENTO" ;;
-            "DNS RECURSIVO")  instalar_servico "$SCRIPT_DIR/scripts/services/dns-recursivo.sh" "DNS RECURSIVO" ;;
-            "DNS REVERSO")    instalar_servico "$SCRIPT_DIR/scripts/services/dns-reverso.sh" "DNS REVERSO" ;;
-            "FTP")            instalar_servico "$SCRIPT_DIR/scripts/services/ftp.sh" "FTP" ;;
-            "RPKI VALIDADOR") instalar_servico "$SCRIPT_DIR/scripts/services/rpki-validador.sh" "RPKI VALIDADOR" ;;
-            "RPKI CA")        instalar_servico "$SCRIPT_DIR/scripts/services/rpki-ca.sh" "RPKI CA" ;;
+            "MONITORAMENTO") instalar_servico "$SCRIPT_DIR/scripts/services/monitoring.sh" "MONITORAMENTO" || falhas=$((falhas + 1)) ;;
+            "DNS RECURSIVO")  instalar_servico "$SCRIPT_DIR/scripts/services/dns-recursivo.sh" "DNS RECURSIVO" || falhas=$((falhas + 1)) ;;
+            "DNS REVERSO")    instalar_servico "$SCRIPT_DIR/scripts/services/dns-reverso.sh" "DNS REVERSO" || falhas=$((falhas + 1)) ;;
+            "NTPSEC")         instalar_servico "$SCRIPT_DIR/scripts/services/ntpsec.sh" "NTPSEC" || falhas=$((falhas + 1)) ;;
+            "FTP")            instalar_servico "$SCRIPT_DIR/scripts/services/ftp.sh" "FTP" || falhas=$((falhas + 1)) ;;
+            "RPKI VALIDADOR") instalar_servico "$SCRIPT_DIR/scripts/services/rpki-validador.sh" "RPKI VALIDADOR" || falhas=$((falhas + 1)) ;;
+            "RPKI CA")        instalar_servico "$SCRIPT_DIR/scripts/services/rpki-ca.sh" "RPKI CA" || falhas=$((falhas + 1)) ;;
         esac
     done 9<<< "$selecao"
 
-    dialog --title "SETUP :: Serviços" \
-        --msgbox "Serviços concluídos.\n\nLog completo: $LOG_FILE" 9 60
-    log "Serviços finalizados"
+    if [ "$falhas" -gt 0 ]; then
+        dialog --title "SETUP :: Serviços" \
+            --msgbox "Serviços finalizados com $falhas falha(s).\n\nVerifique o log: $LOG_FILE" 9 64
+        log "Serviços finalizados com $falhas falha(s)"
+    else
+        dialog --title "SETUP :: Serviços" \
+            --msgbox "Serviços concluídos.\n\nLog completo: $LOG_FILE" 9 60
+        log "Serviços finalizados"
+    fi
 }
 
 # ─────────────────────────────────────────────────────────────
@@ -88,7 +97,7 @@ mostrar_menu() {
         --menu "Escolha uma categoria:" 16 58 5 \
         "PREPARAR"  "Sources, upgrade, pacotes e ambiente" \
         "SSH"       "Porta, chave e banners" \
-        "SERVICOS"  "Zabbix, DNS, FTP e RPKI" \
+        "SERVICOS"  "Zabbix, DNS, NTP, FTP e RPKI" \
         "LIMPEZA"   "Remover temporários" \
         "SAIR"      "Encerrar" \
         3>&1 1>&2 2>&3
