@@ -28,6 +28,12 @@ readonly DNS_LO_IPV4_2="10.10.11.11"
 readonly DNS_LO_IPV6_1="fc00::10:10:10:10"
 readonly DNS_LO_IPV6_2="fc00::10:10:11:11"
 
+# Diretório dos fragmentos gerenciados do Unbound. O /etc/unbound/unbound.conf
+# do Debian inclui /etc/unbound/unbound.conf.d/*.conf; se apontar para outro
+# diretório, garanta que ele esteja incluído no arquivo principal.
+UNBOUND_CONF_DIR="${UNBOUND_CONF_DIR:-/etc/unbound/unbound.conf.d}"
+readonly UNBOUND_CONF_DIR
+
 # Flags de controle
 OPT_REBOOT=false
 OPT_ASN=""
@@ -480,6 +486,15 @@ NTP
 # SEÇÃO 3 — SERVIÇOS (UNBOUND, BLOCKLIST, BGP)
 # =============================================================================
 
+# Escreve um fragmento numerado em $UNBOUND_CONF_DIR, com backup do anterior.
+write_unbound_fragment() {
+    local nome="$1"
+    local destino="${UNBOUND_CONF_DIR}/${nome}"
+    backup_file "$destino"
+    cat > "$destino"
+    chmod 644 "$destino"
+}
+
 configure_unbound() {
     section "UNBOUND — CONFIGURAÇÃO"
 
@@ -490,9 +505,17 @@ configure_unbound() {
 "
     fi
 
-    mkdir -p /var/log/unbound /var/lib/unbound
+    mkdir -p "$UNBOUND_CONF_DIR" /var/log/unbound /var/lib/unbound
     touch /var/log/unbound/unbound.log /etc/unbound/bloqueio.conf
     chown -R unbound:unbound /var/log/unbound/ /var/lib/unbound/
+
+    # Migração: remove o arquivo monolítico gerado por versões anteriores.
+    local legado="${UNBOUND_CONF_DIR}/setup.conf"
+    if [[ -f "$legado" ]]; then
+        backup_file "$legado"
+        rm -f "$legado"
+        info "Configuração monolítica antiga removida: $legado (backup em $BACKUP_DIR)"
+    fi
 
     step "Baixando root hints (HTTPS)..." \
         wget -q -O /etc/unbound/named.cache https://www.internic.net/domain/named.cache
@@ -528,7 +551,11 @@ LOGROTATE
     access-control: ::/0 refuse"
     fi
 
-    cat > /etc/unbound/unbound.conf.d/setup.conf << EOF
+    write_unbound_fragment "10-network.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 10-network.conf - interfaces, protocolos e interface de saida
+# =============================================================================
 server:
     interface: 127.0.0.1
     interface: ${DNS_LO_IPV4_1}
@@ -542,7 +569,14 @@ server:
     do-udp: yes
     do-tcp: yes
     deny-any: yes
+EOF
 
+    write_unbound_fragment "20-acl.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 20-acl.conf - controle de acesso as consultas
+# =============================================================================
+server:
     access-control: 127.0.0.1/32        allow
     access-control: ${DNS_LO_IPV4_1}/32 allow
     access-control: ${DNS_LO_IPV4_2}/32 allow
@@ -551,13 +585,15 @@ server:
     access-control: 192.168.0.0/16      allow
     access-control: 172.16.0.0/12       allow
     access-control: 10.0.0.0/8          allow
-${client_net_acl}    access-control: 0.0.0.0/0           refuse
-${acl_ipv6}
+${client_net_acl}    access-control: 0.0.0.0/0           refuse${acl_ipv6}
+EOF
 
-    verbosity: 1
-    statistics-interval: 0
-    statistics-cumulative: no
-    extended-statistics: yes
+    write_unbound_fragment "30-performance.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 30-performance.conf - threads, sockets, buffers e caches
+# =============================================================================
+server:
     num-threads: ${UNBOUND_THREADS}
 
     outgoing-range: 8192
@@ -574,17 +610,54 @@ ${acl_ipv6}
     rrset-cache-slabs: ${UNBOUND_SLABS}
     infra-cache-slabs: ${UNBOUND_SLABS}
     key-cache-slabs: ${UNBOUND_SLABS}
+EOF
 
-    chroot: ""
-    username: "unbound"
-    directory: "/etc/unbound"
+    write_unbound_fragment "40-logging.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 40-logging.conf - logs e estatisticas
+# =============================================================================
+server:
+    verbosity: 1
     logfile: "/var/log/unbound/unbound.log"
     use-syslog: no
     log-time-ascii: yes
     log-queries: no
-    pidfile: "/var/run/unbound.pid"
+    statistics-interval: 0
+    statistics-cumulative: no
+    extended-statistics: yes
+EOF
 
+    write_unbound_fragment "50-paths.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 50-paths.conf - chroot, usuario, diretorios e root hints
+# =============================================================================
+server:
+    chroot: ""
+    username: "unbound"
+    directory: "/etc/unbound"
+    pidfile: "/var/run/unbound.pid"
     root-hints: "/etc/unbound/named.cache"
+EOF
+
+    write_unbound_fragment "60-dnssec.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 60-dnssec.conf - validacao DNSSEC
+# =============================================================================
+server:
+    module-config: "respip validator iterator"
+    val-clean-additional: yes
+    val-log-level: 1
+EOF
+
+    write_unbound_fragment "70-resolver.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 70-resolver.conf - comportamento do resolvedor
+# =============================================================================
+server:
     hide-identity: yes
     hide-version: yes
     unwanted-reply-threshold: 10000000
@@ -592,13 +665,22 @@ ${acl_ipv6}
     prefetch-key: yes
     rrset-roundrobin: yes
     minimal-responses: yes
+EOF
 
-    module-config: "respip validator iterator"
-    val-clean-additional: yes
-    val-log-level: 1
-
+    write_unbound_fragment "80-blocklist.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 80-blocklist.conf - include da blocklist local
+# =============================================================================
+server:
     include: /etc/unbound/bloqueio.conf
+EOF
 
+    write_unbound_fragment "90-auth-zone-root.conf" << EOF
+# =============================================================================
+# Gerenciado por dns-recursivo.sh - nao edite manualmente
+# 90-auth-zone-root.conf - zona autoritativa da raiz (AXFR/IXFR)
+# =============================================================================
 auth-zone:
     name: "."
     master: "b.root-servers.net"
@@ -613,6 +695,10 @@ auth-zone:
     for-upstream: yes
     zonefile: "/var/lib/unbound/root.zone"
 EOF
+
+    if ! step "Validando configuração do Unbound..." unbound-checkconf; then
+        die "unbound-checkconf reprovou a configuração gerada. O serviço não foi reiniciado."
+    fi
 
     step "Habilitando Unbound..." systemctl enable unbound > /dev/null 2>&1
     step "Iniciando Unbound..." systemctl restart unbound

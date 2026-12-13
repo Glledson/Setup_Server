@@ -324,6 +324,7 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `CLIENT_NET` | *(auto)* | DNS Recursivo | Rede de clientes em CIDR; defina como variável de ambiente, não como flag de CLI |
 | `UNBOUND_MSG_CACHE` | `auto (RAM)` | DNS Recursivo | Sobrescreve `msg-cache-size` do Unbound |
 | `UNBOUND_RRSET_CACHE` | `auto (RAM)` | DNS Recursivo | Sobrescreve `rrset-cache-size` do Unbound |
+| `UNBOUND_CONF_DIR` | `/etc/unbound/unbound.conf.d` | DNS Recursivo | Diretório dos fragmentos numerados do Unbound; precisa estar incluído pelo `unbound.conf` |
 | `ASN` | *(prompt interativo)* | DNS Reverso; DNS Recursivo | Prompt/prefixo dos arquivos no reverso; no recursivo usa `--asn` ou prompt próprio |
 | `DOMINIO` | *(prompt interativo)* | DNS Reverso | Domínio usado nos PTRs e no SOA |
 | `BLOCO` | `4` | DNS Reverso | Opção padrão do radiolist de blocos IPv4 (1/2/4/8/16/32) |
@@ -342,7 +343,7 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 >
 > O `DB_PASS` do FTP é interpolado em SQL e em `/etc/pure-ftpd/db/mysql.conf`; por isso apenas `A-Z a-z 0-9 @ . _ + -` são aceitos. Sem TTY, forneça `DB_PASS` no ambiente e use `FTP_YES=1` para dispensar a confirmação.
 >
-> O serviço `dns-recursivo.sh` aceita as flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. A rede de clientes é definida pela variável de ambiente `CLIENT_NET=CIDR` (padrão: auto a partir da interface principal), não como flag de CLI. O reboot automático é **opcional** e é cancelado se alguma etapa falhar.
+> O serviço `dns-recursivo.sh` aceita as flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. A rede de clientes é definida pela variável de ambiente `CLIENT_NET=CIDR` (padrão: auto a partir da interface principal), não como flag de CLI. O reboot automático é **opcional** e é cancelado se alguma etapa falhar. A configuração do Unbound é gravada em fragmentos numerados em `UNBOUND_CONF_DIR` — `10-network.conf`, `20-acl.conf`, `30-performance.conf`, `40-logging.conf`, `50-paths.conf`, `60-dnssec.conf`, `70-resolver.conf`, `80-blocklist.conf` e `90-auth-zone-root.conf` — e validada com `unbound-checkconf` antes de reiniciar o serviço. O antigo `setup.conf` monolítico é removido automaticamente (com backup em `$BACKUP_DIR`).
 >
 > O serviço `dns-reverso.sh` está disponível em `SERVICOS > DNS REVERSO` e também de forma standalone. Ele pergunta **ASN**, **domínio**, **bloco IPv4** (1/2/4/8/16/32 zonas) e **um endereço IPv6** (usado para derivar uma zona `/32`). Os blocos são alinhados para baixo no CIDR correto: a partir de `.243` com 4 zonas, gera `181.191.240.0/22` (`.240` a `.243`). Os arquivos de zona usam o prefixo `AS<asn>-`, o `named.conf.local` é preservado entre os marcadores `# >>> DNS REVERSO START/END` e o `named-checkzone` roda antes de reiniciar o BIND.
 >

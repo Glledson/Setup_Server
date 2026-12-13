@@ -324,6 +324,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 | `CLIENT_NET` | *(auto)* | DNS Recursive | Client network in CIDR notation; set as an environment variable, not a CLI flag |
 | `UNBOUND_MSG_CACHE` | `auto (RAM)` | DNS Recursive | Overrides Unbound `msg-cache-size` |
 | `UNBOUND_RRSET_CACHE` | `auto (RAM)` | DNS Recursive | Overrides Unbound `rrset-cache-size` |
+| `UNBOUND_CONF_DIR` | `/etc/unbound/unbound.conf.d` | DNS Recursive | Directory for the numbered Unbound fragments; it must be included by `unbound.conf` |
 | `ASN` | *(interactive prompt)* | DNS Reverse; DNS Recursive | Reverse prompt/file prefix; recursive uses `--asn` or its own prompt |
 | `DOMINIO` | *(interactive prompt)* | DNS Reverse | Domain used in the PTR records and SOA |
 | `BLOCO` | `4` | DNS Reverse | Default option in the IPv4 block radiolist (1/2/4/8/16/32) |
@@ -342,7 +343,7 @@ Behavior can be adjusted through environment variables, without editing the scri
 >
 > `DB_PASS` for FTP is interpolated into SQL and `/etc/pure-ftpd/db/mysql.conf`, so only `A-Z a-z 0-9 @ . _ + -` are accepted. Without a TTY, provide `DB_PASS` in the environment and set `FTP_YES=1` to skip the confirmation.
 >
-> The `dns-recursivo.sh` service accepts the flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. The client network is set through the environment variable `CLIENT_NET=CIDR` (default: auto-detected from the primary interface), not as a CLI flag. Automatic reboot is **opt-in** and is cancelled if any step fails.
+> The `dns-recursivo.sh` service accepts the flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. The client network is set through the environment variable `CLIENT_NET=CIDR` (default: auto-detected from the primary interface), not as a CLI flag. Automatic reboot is **opt-in** and is cancelled if any step fails. Unbound configuration is written as numbered fragments in `UNBOUND_CONF_DIR` — `10-network.conf`, `20-acl.conf`, `30-performance.conf`, `40-logging.conf`, `50-paths.conf`, `60-dnssec.conf`, `70-resolver.conf`, `80-blocklist.conf` and `90-auth-zone-root.conf` — and validated with `unbound-checkconf` before the service is restarted. The old monolithic `setup.conf` is removed automatically (backed up in `$BACKUP_DIR`).
 >
 > The `dns-reverso.sh` service is available both in `SERVICOS > DNS REVERSO` and standalone. It prompts for **ASN**, **domain**, **IPv4 block** (1/2/4/8/16/32 zones) and **one IPv6 address** (used to derive a `/32` zone). Blocks are aligned downward to the correct CIDR: from `.243` with 4 zones it creates `181.191.240.0/22` (`.240`–`.243`). Zone files are prefixed with `AS<asn>-`, `named.conf.local` is preserved between `# >>> DNS REVERSO START/END` markers, and `named-checkzone` runs before BIND is restarted.
 >
