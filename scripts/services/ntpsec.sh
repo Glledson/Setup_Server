@@ -226,13 +226,19 @@ detectar_ipv4() {
     if [ -z "$ip" ]; then
         ip=$(hostname -I 2>/dev/null | awk '{print $1}') || true
     fi
-    [ -n "$ip" ] && printf '%s/32' "$ip"
+    if [ -n "$ip" ]; then
+        printf '%s/32' "$ip"
+    fi
+    return 0
 }
 
 detectar_ipv6() {
     local ip=""
     ip=$(ip -6 route get 2001:4860:4860::8888 2>/dev/null | awk '/src/{print $NF; exit}') || true
-    [ -n "$ip" ] && printf '%s/128' "$ip"
+    if [ -n "$ip" ]; then
+        printf '%s/128' "$ip"
+    fi
+    return 0
 }
 
 # -----------------------------------------------------------------------------
