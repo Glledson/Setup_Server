@@ -26,7 +26,7 @@ CANCELADO=0
 
 PACOTES=(
     sudo curl wget whois ipv6calc dialog bash-completion
-    openntpd lsb-release gnupg rsync host dnsutils ethtool
+    lsb-release gnupg rsync host dnsutils ethtool
     bind9-dnsutils dnstop net-tools irqbalance python3 bind9 bind9-utils
 )
 
@@ -207,7 +207,7 @@ done
 section "DNS REVERSO :: parametros"
 PRIMARY_IF="${PRIMARY_IF:-$(ip route show default 2>/dev/null | awk '/default/ {print $5; exit}')}"
 if [ -z "$PRIMARY_IF" ]; then
-    PRIMARY_IF=$(ip -4 -o addr show 2>/dev/null | awk '$2 != "lo:" {gsub(":", "", $2); print $2; exit}')
+    PRIMARY_IF=$(ip -4 -o addr show 2>/dev/null | awk '$2 != "lo" {gsub(":", "", $2); print $2; exit}')
 fi
 [ -n "$PRIMARY_IF" ] || die "Nao foi possivel detectar a interface principal (use PRIMARY_IF=...)"
 
@@ -217,11 +217,36 @@ IPV6_LOCAL=$(ip -6 -o addr show dev "$PRIMARY_IF" scope global | awk '/inet6/ {s
 
 info "Interface detectada: $PRIMARY_IF ($IPV4_LOCAL)"
 
-ASN=$(pedir_asn)
-DOMINIO=$(pedir_dominio)
-BLOCO=$(pedir_bloco)
-IPV6="${IPV6:-$IPV6_LOCAL}"
-IPV6=$(pedir_ipv6)
+if tem_tty; then
+    ASN=$(pedir_asn)
+    DOMINIO=$(pedir_dominio)
+    BLOCO=$(pedir_bloco)
+    IPV6="${IPV6:-$IPV6_LOCAL}"
+    IPV6=$(pedir_ipv6)
+else
+    info "Sem terminal interativo — usando variaveis de ambiente (ASN, DOMINIO, BLOCO, IPV6)"
+    ASN="${ASN:-}"
+    DOMINIO="${DOMINIO:-}"
+    BLOCO="${BLOCO:-4}"
+    IPV6="${IPV6:-$IPV6_LOCAL}"
+
+    [ -n "$ASN" ] || die "Defina ASN=<numero> sem terminal interativo"
+    if ! [[ "$ASN" =~ ^[0-9]+$ ]] || (( 10#$ASN < 1 || 10#$ASN > 4294967295 )); then
+        die "ASN invalido: '$ASN' (use 1..4294967295)"
+    fi
+
+    [ -n "$DOMINIO" ] || die "Defina DOMINIO=<dominio> sem terminal interativo"
+    [[ "$DOMINIO" =~ ^[A-Za-z0-9.-]+$ ]] || die "DOMINIO invalido: '$DOMINIO'"
+    DOMINIO="${DOMINIO%.}"
+
+    case "$BLOCO" in
+        1|2|4|8|16|32) ;;
+        *) die "BLOCO invalido: '$BLOCO' (use 1, 2, 4, 8, 16 ou 32)" ;;
+    esac
+
+    [ -n "$IPV6" ] || die "Defina IPV6=<endereco> sem terminal interativo"
+    validar_ipv6 "$IPV6" || die "IPV6 invalido: '$IPV6'"
+fi
 
 if [ "$CANCELADO" -eq 1 ]; then
     warn "Configuracao cancelada pelo usuario; nenhuma zona foi alterada"
@@ -243,8 +268,9 @@ mkdir -p /etc/modules-load.d /etc/modprobe.d
 if ! grep -q '^nf_conntrack$' /etc/modules-load.d/conntrack.conf 2>/dev/null; then
     echo "nf_conntrack" >> /etc/modules-load.d/conntrack.conf
 fi
-# nf_conntrack_buckets e parametro de modulo (read-only via sysctl em runtime).
-printf 'options nf_conntrack buckets=%s\n' "$CONNTRACK_BUCKETS" \
+# nf_conntrack_buckets e somente-leitura via sysctl; o tamanho inicial da
+# tabela (buckets) vem do parametro de modulo hashsize no proximo boot.
+printf 'options nf_conntrack hashsize=%s\n' "$CONNTRACK_BUCKETS" \
     > /etc/modprobe.d/setup-conntrack.conf
 
 cat <<EOF > /etc/sysctl.d/99-custom-net.conf
@@ -267,20 +293,14 @@ else
 fi
 
 section "DNS REVERSO :: hora (NTP.br)"
-cat <<'EOF' > /etc/openntpd/ntpd.conf
-servers a.st1.ntp.br
-servers gps.ntp.br
-servers 200.160.7.186
-servers 200.160.7.193
-servers 2001:12ff:0:7::186
-servers 2001:12ff:0:7::193
-EOF
 echo "America/Fortaleza" > /etc/timezone
 dpkg-reconfigure -f noninteractive tzdata > /dev/null 2>&1 || true
-if systemctl enable --now openntpd > /dev/null 2>&1; then
-    ok "NTP sincronizado (America/Fortaleza)"
+# O NTP e responsabilidade do modulo NTPSEC (NTP.br). Nao instalar outro
+# daemon aqui: openntpd conflita com ntpsec (ambos fornecem time-daemon).
+if systemctl is-active --quiet ntpsec; then
+    ok "NTPsec ativo (configurado pelo modulo NTPSEC)"
 else
-    warn "openntpd nao iniciou; verifique systemctl status openntpd"
+    warn "NTPsec inativo; execute o modulo NTPSEC para sincronizar a hora"
 fi
 
 section "DNS REVERSO :: diretorios e backup"
@@ -371,7 +391,12 @@ ok "zonas registradas entre os marcadores"
 
 section "DNS REVERSO :: validacao"
 chown -R bind:bind "$REV_DIR"
-[ ! -L /etc/bind/master-rev ] && ln -s "$REV_DIR" /etc/bind/master-rev
+# ln -sfn sozinho criaria o link DENTRO de um diretorio real homonimo.
+if [ -L /etc/bind/master-rev ] || [ ! -e /etc/bind/master-rev ]; then
+    ln -sfn "$REV_DIR" /etc/bind/master-rev
+else
+    warn "/etc/bind/master-rev existe e nao e symlink — preservado"
+fi
 
 if ! named-checkconf; then
     die "named-checkconf falhou — serviço nao sera reiniciado"

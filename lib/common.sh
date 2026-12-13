@@ -81,6 +81,15 @@ check_root() {
     fi
 }
 
+# O orquestrador executa os modulos com o stdin do menu; o terminal do
+# operador permanece em /dev/tty. Sem TTY nao e possivel usar dialog.
+tem_tty() {
+    if [ -c /dev/tty ] && { true < /dev/tty; } 2> /dev/null; then
+        return 0
+    fi
+    [ -t 0 ] && [ -t 1 ]
+}
+
 # -----------------------------------------------------------------------------
 # MariaDB compartilhado entre servicos (evita conflito de senha root)
 # -----------------------------------------------------------------------------
@@ -117,6 +126,17 @@ validar_credencial() {
     esac
 }
 
+# A senha e interpolada em SQL, em arquivos de configuracao e em sed/php.
+# Caracteres como aspas, '#', espacos, '$' e barras quebram pelo menos um deles.
+validar_senha_config() {
+    local nome="$1" valor="$2"
+    case "$valor" in
+        *[!A-Za-z0-9@._+-]*)
+            die "$nome contem caractere nao suportado. Use apenas letras, numeros, @ . _ + -"
+            ;;
+    esac
+}
+
 checar_dependencias() {
     if ! command -v dialog > /dev/null 2>&1; then
         echo "Instalando dialog (necessário para o menu)..."
@@ -137,5 +157,7 @@ init_backup() {
 
 backup_file() {
     local file="$1"
-    [ -f "$file" ] && cp -p "$file" "$BACKUP_DIR/$(basename "$file").bak" 2>/dev/null || true
+    if [ -f "$file" ]; then
+        cp -p "$file" "$BACKUP_DIR/$(basename "$file").bak" 2>/dev/null || true
+    fi
 }

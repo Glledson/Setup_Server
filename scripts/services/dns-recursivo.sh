@@ -106,6 +106,15 @@ die() {
     exit 1
 }
 
+# O setup_server.sh executa os modulos com o stdin em EOF; o terminal do
+# operador continua em /dev/tty. Sem TTY, o dialog nao pode ser usado.
+tem_tty() {
+    if [ -c /dev/tty ] && { true < /dev/tty; } 2> /dev/null; then
+        return 0
+    fi
+    [ -t 0 ] && [ -t 1 ]
+}
+
 # =============================================================================
 # PARSING DE ARGUMENTOS CLI
 # =============================================================================
@@ -157,7 +166,9 @@ init_backup() {
 
 backup_file() {
     local file="$1"
-    [[ -f "$file" ]] && cp -p "$file" "$BACKUP_DIR/$(basename "$file").bak" 2>/dev/null || true
+    if [[ -f "$file" ]]; then
+        cp -p "$file" "$BACKUP_DIR/$(basename "$file").bak" 2>/dev/null || true
+    fi
 }
 
 # Extrai o bloco gerenciado pelo rpki-validador.sh, se presente.
@@ -245,9 +256,14 @@ except Exception:
     CONNTRACK_BUCKETS="${CONNTRACK_BUCKETS:-$(( CONNTRACK_MAX / 8 ))}"
 
     CLIENT_NET="${CLIENT_NET:-}"
+    local ipv4_cidr=""
+    IPV4_PREFIX=""
+    ipv4_cidr=$(ip -4 -o addr show dev "$PRIMARY_IF" | awk '/inet /{print $4; exit}')
+    if [ -n "$ipv4_cidr" ]; then
+        IPV4_PREFIX="${ipv4_cidr##*/}"
+    fi
+    [ -n "$IPV4_PREFIX" ] || IPV4_PREFIX=24
     if [ -z "$CLIENT_NET" ]; then
-        local ipv4_cidr
-        ipv4_cidr=$(ip -4 -o addr show dev "$PRIMARY_IF" | awk '/inet /{print $4; exit}')
         if [ -n "$ipv4_cidr" ] && command -v python3 &>/dev/null; then
             CLIENT_NET=$(python3 -c "import ipaddress,sys;print(ipaddress.IPv4Network('${ipv4_cidr}',strict=False))" 2>/dev/null) || true
         fi
@@ -280,6 +296,15 @@ collect_asn() {
             info "ASN definido via argumento: $ASN"
         fi
         return
+    fi
+
+    if ! tem_tty || ! command -v dialog > /dev/null 2>&1; then
+        if [[ -n "${ASN_ENV:-}" && "$ASN_ENV" =~ ^[0-9]+$ ]]; then
+            ASN="$ASN_ENV"
+            info "ASN definido via ambiente: $ASN"
+            return
+        fi
+        die "Sem terminal interativo para perguntar o ASN. Use --asn XXXXX, --skip-bgp ou exporte ASN_ENV=XXXXX."
     fi
 
     while true; do
@@ -348,6 +373,11 @@ EOF
     step_soft "Subindo lo:0..." ifup lo:0 2>/dev/null
     step_soft "Subindo lo:1..." ifup lo:1 2>/dev/null
 
+    # ifupdown pode nao estar ativo (ex.: WSL/cloud-init); garantir os IPs
+    # diretamente no kernel para o Unbound conseguir fazer bind.
+    step_soft "Ativando loopbacks IPv4..." \
+        bash -c "ip addr replace ${DNS_LO_IPV4_1}/32 dev lo; ip addr replace ${DNS_LO_IPV4_2}/32 dev lo"
+
     for ip in "$DNS_LO_IPV4_1" "$DNS_LO_IPV4_2"; do
         if ip addr show lo | grep -q "$ip"; then
             ok "Loopback $ip ativo"
@@ -385,7 +415,8 @@ net.core.wmem_max=2147483647
 net.ipv4.tcp_rmem=4096 87380 2147483647
 net.ipv4.tcp_wmem=4096 65536 2147483647
 
-# nf_conntrack_buckets e parametro de modulo (somente-leitura via sysctl em runtime).
+# nf_conntrack_buckets e somente-leitura via sysctl; o tamanho inicial da
+# tabela (buckets) vem do parametro de modulo hashsize no proximo boot.
 net.netfilter.nf_conntrack_max=${CONNTRACK_MAX}
 
 net.ipv4.ip_forward=1
@@ -403,7 +434,7 @@ SYSCTL
     if ! grep -q "^nf_conntrack$" "$mod_conf" 2>/dev/null; then
         echo "nf_conntrack" >> "$mod_conf"
     fi
-    printf 'options nf_conntrack buckets=%s\n' "$CONNTRACK_BUCKETS" \
+    printf 'options nf_conntrack hashsize=%s\n' "$CONNTRACK_BUCKETS" \
         > /etc/modprobe.d/setup-conntrack.conf
 
     step "Carregando nf_conntrack..." modprobe nf_conntrack
@@ -460,10 +491,16 @@ install_packages() {
 
 configure_ntp() {
     section "CONFIGURAÇÃO DE HORA (NTPSEC)"
-    backup_file "/etc/ntpsec/ntp.conf"
 
-    cat > /etc/ntpsec/ntp.conf << 'NTP'
-# Configuração NTPsec para ISPs
+    # Se o modulo NTPSEC ja configurou o arquivo, nao sobrescrever: ele tem
+    # ACLs por rede e opcoes que este fallback nao conhece.
+    if [[ -f /etc/ntpsec/ntp.conf ]] && grep -q '^# >>> NTPSEC START' /etc/ntpsec/ntp.conf; then
+        info "Configuração do NTPsec gerenciada pelo módulo NTPSEC preservada."
+    else
+        backup_file "/etc/ntpsec/ntp.conf"
+
+        cat > /etc/ntpsec/ntp.conf << 'NTP'
+# Configuração NTPsec de fallback para o DNS recursivo
 driftfile /var/lib/ntpsec/ntp.drift
 leapfile /usr/share/zoneinfo/leap-seconds.list
 
@@ -477,9 +514,10 @@ restrict default kod nomodify nopeer noquery limited
 restrict 127.0.0.1
 restrict ::1
 NTP
+    fi
 
-    step "Reiniciando NTPsec..." systemctl restart ntpsec
     step "Habilitando NTPsec no boot..." systemctl enable ntpsec
+    step "Reiniciando NTPsec..." systemctl restart ntpsec
 }
 
 # =============================================================================
@@ -580,7 +618,7 @@ server:
     access-control: 127.0.0.1/32        allow
     access-control: ${DNS_LO_IPV4_1}/32 allow
     access-control: ${DNS_LO_IPV4_2}/32 allow
-    access-control: ${ipv4_address}/22  allow
+    access-control: ${ipv4_address}/${IPV4_PREFIX} allow
     access-control: 100.64.0.0/10       allow
     access-control: 192.168.0.0/16      allow
     access-control: 172.16.0.0/12       allow

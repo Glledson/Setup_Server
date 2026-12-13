@@ -7,6 +7,19 @@ atualizar_sources_list() {
     log "Atualizando /etc/apt/sources.list"
     backup_file "/etc/apt/sources.list"
     cp "$SCRIPT_DIR/config/sources.list.trixie" /etc/apt/sources.list
+
+    # Debian 13 tambem pode usar fontes deb822. Manter as duas aponta a mesma
+    # suite/componente duas vezes e gera "configured multiple times" no apt.
+    local deb822
+    for deb822 in /etc/apt/sources.list.d/debian.sources \
+                  /etc/apt/sources.list.d/0000debian.sources; do
+        if [ -f "$deb822" ]; then
+            backup_file "$deb822"
+            rm -f "$deb822"
+            log "Fonte deb822 removida para evitar duplicidade: $deb822"
+        fi
+    done
+
     log "sources.list atualizado para Trixie"
 }
 
@@ -120,7 +133,9 @@ alias ll='ls \$LS_OPTIONS -l'
 alias l='ls \$LS_OPTIONS -lha'
 export LS_OPTIONS='--color=auto'
 eval "\$(dircolors)"
-source /usr/share/doc/fzf/examples/key-bindings.bash
+if [ -f /usr/share/doc/fzf/examples/key-bindings.bash ]; then
+    source /usr/share/doc/fzf/examples/key-bindings.bash
+fi
 PS1='\\[\\033[1;32m\\]⏻ \\u\\[\\033[0;32m\\]@\\[\\033[1;34m\\]\\h\\[\\033[0;34m\\][\\[\\033[1;37m\\]\\w\\[\\033[0;34m\\]]\\[\\033[1;32m\\]\\$\\[\\033[0m\\]'
 # SETUP_CUSTOM_ALIASES_END
 EOF

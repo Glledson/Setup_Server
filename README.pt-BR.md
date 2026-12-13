@@ -325,15 +325,15 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 | `UNBOUND_MSG_CACHE` | `auto (RAM)` | DNS Recursivo | Sobrescreve `msg-cache-size` do Unbound |
 | `UNBOUND_RRSET_CACHE` | `auto (RAM)` | DNS Recursivo | Sobrescreve `rrset-cache-size` do Unbound |
 | `UNBOUND_CONF_DIR` | `/etc/unbound/unbound.conf.d` | DNS Recursivo | Diretório dos fragmentos numerados do Unbound; precisa estar incluído pelo `unbound.conf` |
-| `ASN` | *(prompt interativo)* | DNS Reverso; DNS Recursivo | Prompt/prefixo dos arquivos no reverso; no recursivo usa `--asn` ou prompt próprio |
-| `DOMINIO` | *(prompt interativo)* | DNS Reverso | Domínio usado nos PTRs e no SOA |
-| `BLOCO` | `4` | DNS Reverso | Opção padrão do radiolist de blocos IPv4 (1/2/4/8/16/32) |
-| `IPV6` | *(auto/prompt)* | DNS Reverso | Endereço IPv6 usado para derivar a única zona `/32` |
+| `ASN` | *(prompt interativo)* | DNS Reverso; DNS Recursivo | Prompt/prefixo dos arquivos no reverso (obrigatório sem TTY); no recursivo usa `--asn`/`--skip-bgp` ou prompt próprio |
+| `DOMINIO` | *(prompt interativo)* | DNS Reverso | Domínio usado nos PTRs e no SOA (obrigatório sem TTY) |
+| `BLOCO` | `4` | DNS Reverso | Opção padrão do radiolist de blocos IPv4 (1/2/4/8/16/32); também aceito sem TTY |
+| `IPV6` | *(auto/prompt)* | DNS Reverso | Endereço IPv6 usado para derivar a única zona `/32` (obrigatório sem TTY se não detectado) |
 | `PRIMARY_IF` | *(auto)* | DNS Reverso | Interface usada para detectar o IPv4/IPv6 local |
 | `REV_DIR` | `/var/cache/bind/rev` | DNS Reverso | Diretório dos arquivos de zona gerados |
 | `NAMED_CONF_LOCAL` | `/etc/bind/named.conf.local` | DNS Reverso | Arquivo de zonas locais, preservado entre marcadores |
 | `CONNTRACK_MAX` | `auto (recursivo) / 10000000 (reverso)` | DNS Recursivo / Reverso | Valor de `nf_conntrack_max` |
-| `CONNTRACK_BUCKETS` | `auto (recursivo) / 1592000 (reverso)` | DNS Recursivo / Reverso | Parâmetro `buckets` do módulo `nf_conntrack` |
+| `CONNTRACK_BUCKETS` | `auto (recursivo) / 1592000 (reverso)` | DNS Recursivo / Reverso | Parâmetro `hashsize` do módulo `nf_conntrack` (quantidade inicial de buckets) |
 
 > ⚠️ `DB_PASS` é obrigatório nos serviços que usam MariaDB. Os valores legados (`ZABBIX-SETUP`, `FTP-SETUP`) são rejeitados, salvo com `ALLOW_DEFAULT_PASSWORDS=1`.
 >
@@ -341,7 +341,7 @@ O comportamento pode ser ajustado por variáveis de ambiente, sem editar os scri
 >
 > As senhas FTP são armazenadas no MariaDB como hash SHA-512 crypt (`MYSQLCrypt crypt`), nunca em texto claro. Reexecutar `monitoring.sh` preserva o banco e o histórico do Zabbix; reexecutar `ftp.sh` nunca sobrescreve as senhas das contas semeadas.
 >
-> O `DB_PASS` do FTP é interpolado em SQL e em `/etc/pure-ftpd/db/mysql.conf`; por isso apenas `A-Z a-z 0-9 @ . _ + -` são aceitos. Sem TTY, forneça `DB_PASS` no ambiente e use `FTP_YES=1` para dispensar a confirmação.
+> O `DB_PASS` do FTP e do monitoramento é interpolado em SQL e em arquivos de configuração (`mysql.conf`, `zabbix.conf.php`, `zabbix_server.conf`); por isso apenas `A-Z a-z 0-9 @ . _ + -` são aceitos. Sem TTY, forneça `DB_PASS` no ambiente e use `FTP_YES=1` para dispensar a confirmação.
 >
 > O serviço `dns-recursivo.sh` aceita as flags `--reboot`, `--skip-bgp`, `--asn XXXXX`, `--help`/`-h`. A rede de clientes é definida pela variável de ambiente `CLIENT_NET=CIDR` (padrão: auto a partir da interface principal), não como flag de CLI. O reboot automático é **opcional** e é cancelado se alguma etapa falhar. A configuração do Unbound é gravada em fragmentos numerados em `UNBOUND_CONF_DIR` — `10-network.conf`, `20-acl.conf`, `30-performance.conf`, `40-logging.conf`, `50-paths.conf`, `60-dnssec.conf`, `70-resolver.conf`, `80-blocklist.conf` e `90-auth-zone-root.conf` — e validada com `unbound-checkconf` antes de reiniciar o serviço. O antigo `setup.conf` monolítico é removido automaticamente (com backup em `$BACKUP_DIR`).
 >
@@ -405,7 +405,8 @@ cat /root/ftp_credenciais.txt   # apenas se uma senha foi gerada e contas foram 
 | Instalar apenas um serviço | `DB_PASS='senha-forte' bash scripts/services/monitoring.sh` |
 | Instalar o NTPsec com NTP.br | `NTPSEC_IPV4_PUBLIC=200.0.0.0/24 NTPSEC_IPV6_PUBLIC=2804:db8::/32 NTPSEC_YES=1 bash scripts/services/ntpsec.sh` (ou `SERVICOS > NTPSEC`) |
 | Instalar zonas de DNS reverso | `bash scripts/services/dns-reverso.sh` (ou `SERVICOS > DNS REVERSO`) |
-| Pré-preencher os prompts do reverso | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
+| Pre-preencher os prompts do reverso | `ASN=267456 DOMINIO=example.com.br BLOCO=4 IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
+| Instalar o reverso sem TTY | `ASN=267456 DOMINIO=example.com.br IPV6=2001:db8::1 bash scripts/services/dns-reverso.sh` |
 | Instalar o validador RPKI | `bash scripts/services/rpki-validador.sh` (ou `SERVICOS > RPKI VALIDADOR`) |
 | Instalar a CA RPKI | `KRILL_CA_HANDLE=isp-ca bash scripts/services/rpki-ca.sh` (ou `SERVICOS > RPKI CA`) |
 | Verificar o status do Routinator | `curl -s http://127.0.0.1:8323/status` |

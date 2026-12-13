@@ -6,7 +6,6 @@
 configurar_ssh() {
     log "Configurando SSH (/etc/ssh/sshd_config)"
 
-    set_sshd_option "Protocol" "2"
     set_sshd_option "DebianBanner" "no"
     set_sshd_option "PermitRootLogin" "prohibit-password"
     set_sshd_option "Port" "$SSH_PORT"

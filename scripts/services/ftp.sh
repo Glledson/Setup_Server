@@ -120,16 +120,8 @@ pedir_db_pass() {
 # Validacoes
 # -----------------------------------------------------------------------------
 
-# A senha e interpolada em SQL e na linha MYSQLPassword do mysql.conf:
-# caracteres como aspas, '#', espacos e barras quebram um dos dois.
-validar_senha_config() {
-    local nome="$1" valor="$2"
-    case "$valor" in
-        *[!A-Za-z0-9@._+-]*)
-            die "$nome contem caractere nao suportado. Use apenas letras, numeros, @ . _ + -"
-            ;;
-    esac
-}
+# A senha e interpolada em SQL e em arquivos de configuracao; a validacao
+# fica em lib/common.sh (validar_senha_config), compartilhada com monitoring.sh.
 
 validar_identificador() {
     local nome="$1" valor="$2"

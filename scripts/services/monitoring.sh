@@ -8,10 +8,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 source "$SCRIPT_DIR/lib/common.sh"
 
+check_root
+
 DB_PASS="${DB_PASS:-}"
 GRAFANA_VERSION="${GRAFANA_VERSION:-12.0.0}"
 
 validar_credencial "DB_PASS" "$DB_PASS"
+validar_senha_config "DB_PASS" "$DB_PASS"
 
 # ─────────────────────────────────────────────────────────────
 # 1. Validação e dependências
@@ -163,6 +166,7 @@ DB_PASS_SED=${DB_PASS//\\/\\\\}
 DB_PASS_SED=${DB_PASS_SED//&/\\&}
 DB_PASS_SED=${DB_PASS_SED//#/\\#}
 
+mkdir -p /etc/zabbix/web
 cat > /etc/zabbix/web/zabbix.conf.php <<'ZABBIX_CONF_PHP'
 <?php
 // Zabbix GUI configuration file — gerado por monitoring.sh
@@ -196,7 +200,12 @@ echo -e "${GREEN}OK${RESET}"
 # ─────────────────────────────────────────────────────────────
 
 echo -e "${BLUE}>>> Configurando Zabbix Server...${RESET}"
-sed -i "s/# DBPassword=/DBPassword=${DB_PASS_SED}/" /etc/zabbix/zabbix_server.conf
+if grep -qE '^[[:space:]]*#?[[:space:]]*DBPassword=' /etc/zabbix/zabbix_server.conf; then
+    sed -i -E "s|^[[:space:]]*#?[[:space:]]*DBPassword=.*|DBPassword=${DB_PASS_SED}|" \
+        /etc/zabbix/zabbix_server.conf
+else
+    printf 'DBPassword=%s\n' "$DB_PASS" >> /etc/zabbix/zabbix_server.conf
+fi
 echo -e "${GREEN}OK${RESET}"
 
 systemctl restart zabbix-server zabbix-agent2 apache2 grafana-server
@@ -215,7 +224,8 @@ while read -r pref; do
     esac
     SERVER_IP="$ip"
     break
-done < <(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}')
+done < <(ip -4 -o addr show scope global 2>/dev/null \
+    | awk '$2 != "lo" && $2 !~ /^(docker|br-|veth|virbr)/ {print $4}')
 [ -n "$SERVER_IP" ] || SERVER_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
 
 {
